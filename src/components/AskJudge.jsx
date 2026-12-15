@@ -45,7 +45,7 @@ export default function AskJudge({ onAsk, isGroup }) {
   const chips = SUGGESTIONS[isGroup ? 'group' : 'default'].filter((s) => !asked.has(s))
 
   return (
-    <section className="card ask no-print">
+    <section className={`card ask ${turns.length ? "" : "empty"}`}>
       <h2>💬 Ask the Judge</h2>
       <p className="muted small">Ask anything about this chat. Answers are based on your messages and the real numbers.</p>
 
