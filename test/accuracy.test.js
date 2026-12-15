@@ -248,6 +248,8 @@ test('prompt adapts to chat type, tone and question; new fields normalize', asyn
   assert.match(sys, /SAVAGE ROAST/)
   assert.match(sys, /"answer"/)
   assert.match(sys, /who is more into it/)
+  assert.match(sys, /CASUAL/)
+  assert.match(sys, /No report-speak/)
   calls.length = 0
   await analyse({ cfg: { provider: 'gemini', apiKey: 'k' }, chat, stats, chatType: 'Work', tone: 'wholesome' })
   const sys2 = calls[0].body.systemInstruction.parts[0].text

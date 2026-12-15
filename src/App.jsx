@@ -268,8 +268,8 @@ export default function App() {
       {!data && !viewing && history.length > 0 && !parsing && (
         <section className="card history fade-in">
           <div className="history-head">
-            <h2>Your saved verdicts</h2>
-            <span className="muted small">Only on this device</span>
+            <h2>Your past verdicts</h2>
+            <span className="muted small">Only saved on this phone</span>
           </div>
           {history.map((h) => (
             <div className="history-item" key={h.id}>
@@ -320,19 +320,19 @@ export default function App() {
           <StatsView stats={stats} key={range} />
 
           <section className="card fade-in" id="verdict-form">
-            <h2>Get the verdict</h2>
+            <h2>Ready for the tea? ☕</h2>
             {!ownKey && keyReady && (
               <p className="note small">
-                ✨ Free mode — no key needed. Your chat is sent to Google Gemini's free tier, where Google may use it to improve its products; keep "Hide names" on, or{' '}
-                <button className="link" onClick={() => setShowSettings(true)}>use your own key</button> for more privacy and no shared limits.
+                ✨ Free mode — no key needed. Heads up: your chat goes to Google's free Gemini, and Google may use it to improve its stuff. Keep "hide names" on, or{' '}
+                <button className="link" onClick={() => setShowSettings(true)}>use your own key</button> for more privacy and no waiting.
               </p>
             )}
             <p className="muted small">
-              The Judge uses exact stats from {range === 'all' ? 'the whole chat' : 'this time range'}, reads your messages, and every quote is fact-checked against the real chat.
+              The Judge reads your messages, sticks to the real numbers from {range === 'all' ? 'the whole chat' : 'this time range'}, and every quote gets fact-checked.
             </p>
             <div className="field-row">
               <label>
-                What is this chat?
+                Who's this chat with?
                 <select value={chatType} onChange={(e) => setChatType(e.target.value)}>
                   {CHAT_TYPES.map((t) => <option key={t}>{t}</option>)}
                 </select>
@@ -349,35 +349,35 @@ export default function App() {
               </div>
             </div>
             <label>
-              Report language
+              Spill it in
               <select value={language} onChange={(e) => setLanguage(e.target.value)}>
                 {Object.keys(LANGUAGES).map((l) => <option key={l}>{l}</option>)}
               </select>
             </label>
             <label>
-              Anything specific you want to know? <span className="muted">(optional)</span>
+              Got a burning question? <span className="muted">(optional)</span>
               <input value={focus} onChange={(e) => setFocus(e.target.value)} maxLength={200}
-                placeholder="e.g. Does she actually like me? Who's the funniest in the group?" />
+                placeholder="does she actually like me?? who's the funniest one?" />
             </label>
             {stats.total > 3000 && (
               <label className="check">
                 <input type="checkbox" checked={deep} onChange={(e) => setDeep(e.target.checked)} />
                 <span>
-                  Deep read — the AI reads every single message in parts. More detailed, but takes a few minutes
-                  {!ownKey ? ' and often hits free-mode limits (best with your own key)' : ''}. Off = quick verdict in under a minute.
+                  Deep read — the AI goes through literally every message. More detail, but it takes a few minutes
+                  {!ownKey ? ' and free mode might hit its limit (better with your own key)' : ''}. Leave it off for a quick one.
                 </span>
               </label>
             )}
             <label className="check">
               <input type="checkbox" checked={settings.anonymise} onChange={(e) => setSettings({ ...settings, anonymise: e.target.checked })} />
-              <span>Hide names from the AI (sent as "Person A/B…", restored in your report)</span>
+              <span>Hide real names from the AI (they become "Person A/B" and switch back in your report)</span>
             </label>
 
             {progress ? (
               <Loader progress={progress} onCancel={() => abortRef.current?.abort()} />
             ) : (
               <button className="primary big" onClick={generate}>
-                {report ? '↻ Generate again' : keyReady ? '⚖️ Get the verdict' : '🔑 Add a free API key to continue'}
+                {report ? '↻ Run it again' : keyReady ? '⚖️ Judge this chat' : '🔑 Add a free API key first'}
               </button>
             )}
             {error && <p className="error">{error}</p>}
@@ -390,7 +390,7 @@ export default function App() {
 
       {data && ctaVisible && !report && !progress && (
         <button className="primary fab" onClick={() => document.getElementById('verdict-form')?.scrollIntoView({ behavior: 'smooth' })}>
-          ⚖️ Get the verdict
+          ⚖️ Judge this chat
         </button>
       )}
 
@@ -403,7 +403,7 @@ export default function App() {
       )}
 
       <footer className="footer">
-        Free &amp; open source · No servers, no tracking, no analytics · Chats go only to the AI provider you use ·{' '}
+        Free &amp; open source · No servers, no tracking, no ads · Your chat only goes to the AI you pick ·{' '}
         <a href="https://github.com/anwin-kp/chatverdict" target="_blank" rel="noreferrer">GitHub</a>
       </footer>
     </div>

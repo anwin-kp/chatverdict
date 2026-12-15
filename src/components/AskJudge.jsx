@@ -47,7 +47,7 @@ export default function AskJudge({ onAsk, isGroup }) {
   return (
     <section className={`card ask ${turns.length ? "" : "empty"}`}>
       <h2>💬 Ask the Judge</h2>
-      <p className="muted small">Ask anything about this chat. Answers are based on your messages and the real numbers.</p>
+      <p className="muted small">Still curious? Ask away — answers come straight from your messages.</p>
 
       <div className="turns">
         {turns.map((t, i) => (
@@ -70,7 +70,7 @@ export default function AskJudge({ onAsk, isGroup }) {
       )}
 
       <form className="ask-row" onSubmit={(e) => { e.preventDefault(); send(q) }}>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="e.g. Is she losing interest?" maxLength={300} disabled={busy} aria-label="Ask the Judge" />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="is she losing interest??" maxLength={300} disabled={busy} aria-label="Ask the Judge" />
         <button className="primary" disabled={busy || !q.trim()}>{busy ? '…' : 'Ask'}</button>
       </form>
       {err && <p className="error">{err}</p>}

@@ -52,7 +52,7 @@ export default function Upload({ onFiles, onSample, error, parsing, threads, onP
         <div className="eyebrow">Free · Private · Open source</div>
         <h1>Who cares more?<br /><span className="grad">Let the Judge decide.</span></h1>
         <p className="lead">
-          Upload a chat and get the real numbers, how things changed, and an honest AI verdict on everyone in it — with every quote fact-checked.
+          Drop in a chat, get the receipts, and let the AI tell you what's actually going on. Free, private, no sign-up.
         </p>
       </section>
 
@@ -70,13 +70,13 @@ export default function Upload({ onFiles, onSample, error, parsing, threads, onP
           <>
             <div className="spinner" />
             <strong>{parsing}</strong>
-            <span className="muted small">Everything happens on your device</span>
+            <span className="muted small">All on your phone — nothing gets uploaded</span>
           </>
         ) : (
           <>
             <div className="drop-icon">📂</div>
-            <strong>Drop your chat export here</strong>
-            <span className="muted">or tap to choose · WhatsApp .txt/.zip · Telegram/Instagram .json</span>
+            <strong>Drop your chat here</strong>
+            <span className="muted">or tap to pick it · WhatsApp, Telegram or Instagram export</span>
           </>
         )}
       </div>
@@ -93,8 +93,8 @@ export default function Upload({ onFiles, onSample, error, parsing, threads, onP
 
       {threads && (
         <section className="card fade-in">
-          <h2>Which conversation?</h2>
-          <p className="muted small">Your download has {threads.length} chats. Pick one — it's only read on this device.</p>
+          <h2>Which chat?</h2>
+          <p className="muted small">Your download has {threads.length} chats in it. Pick one 👇</p>
           <div className="thread-list">
             {threads.slice(0, 50).map((t, i) => (
               <button key={i} className="thread" onClick={() => onPickThread(t)}>
@@ -114,7 +114,7 @@ export default function Upload({ onFiles, onSample, error, parsing, threads, onP
       )}
 
       <section className="card fade-in">
-        <h2>How to export your chat</h2>
+        <h2>How do I get my chat?</h2>
         <div className="tabs scroll-x">
           {Object.entries(GUIDES).map(([k, g]) => (
             <button key={k} className={guide === k ? 'active' : ''} aria-pressed={guide === k} onClick={() => setGuide(k)}>{g.label}</button>
@@ -126,9 +126,9 @@ export default function Upload({ onFiles, onSample, error, parsing, threads, onP
       </section>
 
       <section className="grid3">
-        <div className="card mini fade-in"><b>🔒 Private by design</b><p className="muted">Reading and stats run on your device. There's no server — nothing is uploaded to us.</p></div>
-        <div className="card mini fade-in"><b>🎯 Built for accuracy</b><p className="muted">The AI reads the entire chat, must agree with the real numbers, and made-up quotes are removed.</p></div>
-        <div className="card mini fade-in"><b>🫶 Be kind</b><p className="muted">Chats include other people's messages. Ask before you analyse a chat you share with someone.</p></div>
+        <div className="card mini fade-in"><b>🔒 Stays on your phone</b><p className="muted">No server, no account. We literally can't see your chats.</p></div>
+        <div className="card mini fade-in"><b>🧾 Receipts, not vibes</b><p className="muted">Real numbers from every message, and any quote the AI can't back up gets deleted.</p></div>
+        <div className="card mini fade-in"><b>🫶 Don't be weird</b><p className="muted">It's their messages too — maybe ask before you run someone's chat through this.</p></div>
       </section>
     </main>
   )

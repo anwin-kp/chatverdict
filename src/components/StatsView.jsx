@@ -154,7 +154,7 @@ export default function StatsView({ stats }) {
       </section>
 
       <section className="card fade-in">
-        <h2>The numbers</h2>
+        <h2>The receipts 🧾</h2>
         <div className="legend">
           {people.map((p, i) => (
             <span key={p.name}><span className="dot" style={{ background: COLORS[i % COLORS.length] }} />{p.name}</span>
@@ -162,19 +162,19 @@ export default function StatsView({ stats }) {
           {stats.participants.length > 8 && <span className="muted">+{stats.participants.length - 8} more</span>}
         </div>
 
-        <h3>Effort score</h3>
-        <p className="muted small">A rough mix of who starts conversations, replies faster, double-texts and asks questions.</p>
+        <h3>Who's putting in the work</h3>
+        <p className="muted small">Texting first, replying fast, double texts, asking questions — all mashed into one score.</p>
         <SplitBar items={people.map((p) => ({ name: p.name, value: p.effort }))} />
 
-        <h3>Who talks more</h3>
+        <h3>Who won't stop texting</h3>
         <SplitBar items={people.map((p) => ({ name: p.name, value: p.messages }))} />
 
-        <h3>Who starts conversations</h3>
-        <p className="muted small">First message after 6+ hours of silence.</p>
+        <h3>Who texts first</h3>
+        <p className="muted small">First message after 6+ hours of nothing.</p>
         <SplitBar items={people.map((p) => ({ name: p.name, value: p.initiations }))} />
 
         <h3>Reply-o-meter</h3>
-        <p className="muted small">How quickly each person replies.</p>
+        <p className="muted small">How fast everyone hits reply.</p>
         <ReplyMeter people={people} />
 
         <div className={`metrics ${showAll ? '' : 'clipped'}`}>
@@ -190,7 +190,7 @@ export default function StatsView({ stats }) {
             <Metric key={k} label={`${sg.emoji} ${sg.label}`} people={people} get={(p) => p.signals?.[k] || 0} hint="Messages containing this — counted in English, Manglish & Hinglish spellings" />
           ))}
         </div>
-        <button className="ghost show-more" onClick={() => setShowAll((x) => !x)}>{showAll ? 'Show less' : 'Show all stats ↓'}</button>
+        <button className="ghost show-more" onClick={() => setShowAll((x) => !x)}>{showAll ? 'Show less' : 'Show all the stats ↓'}</button>
 
         <div className="metrics">
           {people.map((p, i) => (
@@ -206,7 +206,7 @@ export default function StatsView({ stats }) {
       {awards.length > 0 && (
         <section className="card fade-in">
           <h2>🏅 Leaderboard</h2>
-          <p className="muted small">Straight from the numbers — no AI involved.</p>
+          <p className="muted small">Pure numbers, no AI. No arguing with these.</p>
           <div className="lb">
             {awards.map((a) => (
               <div className="lb-item" key={a.id}>
@@ -223,7 +223,7 @@ export default function StatsView({ stats }) {
       )}
 
       <section className="card fade-in">
-        <h2>What changed over time</h2>
+        <h2>How it's been going 📈</h2>
         <div className="months">
           {months.map((m, mi) => (
             <div className="month" key={m.month} title={`${m.month}: ${m.total} messages`}>
@@ -247,7 +247,7 @@ export default function StatsView({ stats }) {
 
         {stats.periods?.length > 1 && (
           <>
-            <h3>Phase by phase</h3>
+            <h3>Chapter by chapter</h3>
             <div className="periods">
               {stats.periods.map((b, i) => (
                 <div className="period" key={i}>
@@ -273,7 +273,7 @@ export default function StatsView({ stats }) {
           </>
         )}
 
-        <h3>When you talk</h3>
+        <h3>When the chat's alive</h3>
         {stats.heat ? <Heatmap heat={stats.heat} /> : (
           <div className="hours">
             {stats.hourly.map((c, h) => (

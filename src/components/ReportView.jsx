@@ -149,7 +149,7 @@ function ReportBody({ r, color, statEffort, meta }) {
   return (
     <>
       <div className="card verdict-hero pop-in">
-        <div className="eyebrow">⚖️ The Judge's verdict</div>
+        <div className="eyebrow">⚖️ The Judge has spoken</div>
         <h1>{r.title}</h1>
         {r.vibe && <p className="lead">{r.vibe}</p>}
         {r.compatibility && (
@@ -179,7 +179,7 @@ function ReportBody({ r, color, statEffort, meta }) {
             <div className="winner" style={{ color: color(r.who_cares_more.winner) }}>{r.who_cares_more.winner}</div>
             {r.who_cares_more.confidence && <span className={`conf ${r.who_cares_more.confidence}`}>{r.who_cares_more.confidence} confidence</span>}
           </div>
-          <div className="label-sm">The Judge says</div>
+          <div className="label-sm">The Judge's call</div>
           <div className="split tall">
             {scores.map(([n, v]) => (
               <div key={n} className="split-seg grow" style={{ flex: (Number(v) || 0) / total, background: color(n) }}>
@@ -203,7 +203,7 @@ function ReportBody({ r, color, statEffort, meta }) {
       )}
 
       {r.insights?.length > 0 && (
-        <Section icon="💡" title="What we noticed" className="pop-in">
+        <Section icon="👀" title="Stuff you probably missed" className="pop-in">
           <div className="insights">
             {r.insights.map((x, i) => (
               <div className="insight" key={i}><span className="ins-emoji">{x.emoji}</span><span>{x.text}</span></div>
@@ -287,7 +287,7 @@ function ReportBody({ r, color, statEffort, meta }) {
       )}
 
       {(r.best_moment?.verified || r.inside_jokes?.length > 0) && (
-        <Section icon="✨" title={r.best_moment?.verified ? 'Best moment' : 'Inside jokes'} className="pop-in">
+        <Section icon="🥹" title={r.best_moment?.verified ? 'The moment' : 'Inside jokes'} className="pop-in">
           {r.best_moment?.verified && (
             <>
               <Quotes items={[r.best_moment]} color={color} />
@@ -408,7 +408,7 @@ export default function ReportView({ report: r, stats, title }) {
       </div>
 
       <div className="share-panel card no-print">
-        <div className="label-sm">Share your verdict</div>
+        <div className="label-sm">Show it off 📤</div>
         <div className="share-grid">
           <button className="share-btn primary" onClick={() => shareImage('story')} disabled={!!busy}>
             <span className="share-ic">📱</span>
@@ -416,11 +416,11 @@ export default function ReportView({ report: r, stats, title }) {
           </button>
           <button className="share-btn" onClick={() => shareImage('poster')} disabled={!!busy}>
             <span className="share-ic">🖼️</span>
-            <span><b>{busy === 'poster' ? 'Creating…' : 'Full image'}</b><small>High-res report</small></span>
+            <span><b>{busy === 'poster' ? 'Creating…' : 'Full image'}</b><small>The whole thing, HD</small></span>
           </button>
           <button className="share-btn" onClick={printPdf}>
             <span className="share-ic">📄</span>
-            <span><b>PDF</b><small>Print or save</small></span>
+            <span><b>PDF</b><small>Save or print it</small></span>
           </button>
           <button className="share-btn" onClick={copy}>
             <span className="share-ic">📋</span>
@@ -438,7 +438,7 @@ export default function ReportView({ report: r, stats, title }) {
             : cov?.total ? `Read all ${cov.total.toLocaleString()} messages` : ''}{' '}
         with {r._meta?.model}.{' '}
         {ver?.checked ? `${ver.checked - ver.removed}/${ver.checked} quotes verified${ver.removed ? `, ${ver.removed} unverifiable removed` : ''}. ` : ''}
-        It's AI — entertaining, not gospel.
+        It's AI — for fun, not a court ruling 😉
       </p>
 
       {/* off-screen renders used for image export */}

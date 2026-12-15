@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 
 const QUIPS = [
   'Counting every "ok" and "hmm"…',
+  'Reading between the lines…',
+  'Screenshotting the evidence (jk)…',
   'Measuring the gap between "seen" and "reply"…',
   'Checking who texts first after a fight…',
   'Cross-examining the double texts…',
