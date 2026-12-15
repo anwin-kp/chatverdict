@@ -35,7 +35,11 @@ const monthKey = (ts) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
 }
 
-export function computeStats({ messages, participants }) {
+// With minute-precision timestamps a same-minute reply measures as 0; the real gap is
+// somewhere in 0-59s, so use the midpoint. Bigger gaps are already accurate to ±1 minute.
+const replyGap = (gap, precision) => (precision >= 60000 && gap < 60000 ? 30000 : gap)
+
+export function computeStats({ messages, participants, precision = 1000 }) {
   const people = {}
   for (const p of participants) {
     people[p] = {
@@ -110,7 +114,7 @@ export function computeStats({ messages, participants }) {
     if (prev) {
       const gap = m.ts - prev.ts
       if (prev.sender !== m.sender && gap <= MAX_REPLY) {
-        p.replyTimes.push(gap)
+        p.replyTimes.push(replyGap(gap, precision))
         p.replyBuckets[gap < 6e4 ? 0 : gap < 3e5 ? 1 : gap < 18e5 ? 2 : gap < 72e5 ? 3 : 4]++
       }
       if (prev.sender === m.sender && gap >= DOUBLE_TEXT_GAP && gap <= SESSION_GAP) p.doubleTexts++
@@ -148,7 +152,7 @@ export function computeStats({ messages, participants }) {
   // "Effort score": rough heuristic of who puts in more. 0-100, relative within the chat.
   const fastest = Math.min(...list.map((p) => p.medianReplyMs ?? Infinity))
   for (const p of list) {
-    const replySpeed = p.medianReplyMs ? Math.min(1, (fastest || 1) / p.medianReplyMs) : 0
+    const replySpeed = p.medianReplyMs != null ? Math.min(1, Math.max(fastest, 1000) / Math.max(p.medianReplyMs, 1000)) : 0
     const raw =
       0.3 * p.initiationShare +
       0.25 * p.share +
@@ -182,7 +186,8 @@ export function computeStats({ messages, participants }) {
     heat,
     longestGap,
     streak: best,
-    periods: computePeriods(messages, participants),
+    periods: computePeriods(messages, participants, precision),
+    precision,
     total,
     participants: list,
     isGroup: participants.length > 2,
@@ -205,7 +210,7 @@ export function computeStats({ messages, participants }) {
 
 // Splits the chat into up to 6 equal time periods with per-person numbers,
 // so "what changed" is grounded in data rather than vibes.
-export function computePeriods(messages, participants) {
+export function computePeriods(messages, participants, precision = 1000) {
   const first = messages[0].ts
   const last = messages[messages.length - 1].ts
   const months = Math.max(1, Math.round((last - first) / (30 * 864e5)))
@@ -226,7 +231,7 @@ export function computePeriods(messages, participants) {
     p.messages++
     if (m.type === 'text') p.words += m.text.split(/\s+/).filter(Boolean).length
     if (!prev || m.ts - prev.ts > SESSION_GAP) p.initiations++
-    else if (prev.sender !== m.sender && m.ts - prev.ts <= MAX_REPLY) p.replies.push(m.ts - prev.ts)
+    else if (prev.sender !== m.sender && m.ts - prev.ts <= MAX_REPLY) p.replies.push(replyGap(m.ts - prev.ts, precision))
   }
   return buckets.map((b) => {
     const days = Math.max(1, (b.end - b.start) / 864e5)
@@ -248,6 +253,13 @@ export function computePeriods(messages, participants) {
       }),
     }
   })
+}
+
+// Reply times: never show a fake-precise "0s"/"30s" when the export only has minutes.
+export function formatReply(ms, precision = 1000) {
+  if (ms == null) return '—'
+  if (precision >= 60000 && ms < 60000) return '< 1m'
+  return formatDuration(ms)
 }
 
 export function formatDuration(ms) {
@@ -278,8 +290,8 @@ export function statAwards(stats) {
   const per100 = (p, k) => (p.signals?.[k] || 0) / Math.max(1, p.messages) * 100
   give('chatter', '🗣️', 'Chatterbox', (p) => p.messages, (v) => `${v.toLocaleString()} messages`)
   give('starter', '🚀', 'Conversation starter', (p) => p.initiations, (v) => `started ${v} chats`)
-  give('speed', '⚡', 'Speed replier', (p) => p.medianReplyMs, (v) => `replies in ${formatDuration(v)}`, { low: true })
-  give('slow', '🐢', 'Takes their time', (p) => p.medianReplyMs, (v) => `replies in ${formatDuration(v)}`)
+  give('speed', '⚡', 'Speed replier', (p) => p.medianReplyMs, (v) => `replies in ${formatReply(v, stats.precision)}`, { low: true })
+  give('slow', '🐢', 'Takes their time', (p) => p.medianReplyMs, (v) => `replies in ${formatReply(v, stats.precision)}`)
   give('owl', '🦉', 'Night owl', (p) => p.lateNight, (v) => `${v} texts after midnight`, { min: 3 })
   give('double', '📨', 'Double texter', (p) => p.doubleTexts, (v) => `${v} double texts`, { min: 3 })
   give('essay', '📜', 'Essay writer', (p) => p.avgWords, (v) => `${v.toFixed(1)} words/msg`)

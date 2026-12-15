@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { formatDuration, SIGNALS, statAwards } from '../lib/stats.js'
+import { formatDuration, formatReply, SIGNALS, statAwards } from '../lib/stats.js'
 
 function CountUp({ value, decimals = 0 }) {
   const [v, setV] = useState(0)
@@ -178,7 +178,7 @@ export default function StatsView({ stats }) {
         <ReplyMeter people={people} />
 
         <div className={`metrics ${showAll ? '' : 'clipped'}`}>
-          <Metric label="Typical reply time" people={people} get={(p) => p.medianReplyMs} fmt={formatDuration} hint="Median time to reply, ignoring gaps over a day" />
+          <Metric label="Typical reply time" people={people} get={(p) => p.medianReplyMs} fmt={(v) => formatReply(v, stats.precision)} hint={stats.precision >= 60000 ? 'Median time to reply, ignoring gaps over a day. This export only records minutes, so very fast replies show as < 1m' : 'Median time to reply, ignoring gaps over a day'} />
           <Metric label="Double texts" people={people} get={(p) => p.doubleTexts} hint="Texting again after 20+ minutes with no reply" />
           <Metric label="Words per message" people={people} get={(p) => p.avgWords} fmt={(v) => v.toFixed(1)} />
           <Metric label="Questions asked" people={people} get={(p) => p.questions} />
@@ -263,7 +263,7 @@ export default function StatsView({ stats }) {
                   <div className="period-people">
                     {b.people.slice(0, 4).filter((p) => p.messages).map((p) => (
                       <span key={p.name} className="small">
-                        <b>{p.name.split(' ')[0]}</b> {Math.round(p.share * 100)}% · started {p.initiations} · replies in {formatDuration(p.medianReplyMs)}
+                        <b>{p.name.split(' ')[0]}</b> {Math.round(p.share * 100)}% · started {p.initiations} · replies in {formatReply(p.medianReplyMs, stats.precision)}
                       </span>
                     ))}
                   </div>

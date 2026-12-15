@@ -272,3 +272,26 @@ test('prompt adapts to chat type, tone and question; new fields normalize', asyn
   assert.equal(r.what_changed[0].era, 'The Era')
   assert.equal(r.people[0].one_liner, 'zing')
 })
+
+test('minute-precision exports: same-minute replies are "< 1m", not 0, and still earn effort credit', async () => {
+  const { formatReply } = await import('../src/lib/stats.js')
+  const lines = []
+  for (let i = 0; i < 40; i++) {
+    lines.push(`01/03/2024, 10:${String(i).padStart(2, '0')} - A: q${i}`)
+    lines.push(`01/03/2024, 10:${String(i).padStart(2, '0')} - B: same-minute reply ${i}`) // B always replies instantly
+  }
+  const chat = parseAny([{ name: 'c.txt', text: lines.join('\n') }])
+  assert.equal(chat.precision, 60000)
+  const s = computeStats(chat)
+  const A = s.participants.find((p) => p.name === 'A')
+  const B = s.participants.find((p) => p.name === 'B')
+  assert.equal(B.medianReplyMs, 30000)
+  assert.equal(formatReply(B.medianReplyMs, s.precision), '< 1m')
+  assert.equal(formatReply(A.medianReplyMs, s.precision), '1m')
+  assert.ok(B.effort > 0)
+
+  // iOS exports have seconds: keep exact values
+  const ios = parseAny([{ name: 'c.txt', text: '[01/03/2024, 10:00:00] A: hi\n[01/03/2024, 10:00:12] B: yo\n[01/03/2024, 10:00:40] A: ok' }])
+  assert.equal(ios.precision, 1000)
+  assert.equal(computeStats(ios).participants.find((p) => p.name === 'B').medianReplyMs, 12000)
+})

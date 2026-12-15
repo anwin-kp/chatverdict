@@ -86,6 +86,8 @@ export function parseWhatsApp(text) {
   }
 
   const order = detectOrder(raw.map((r) => r.parts))
+  // Android exports have no seconds ("21:04"): times are only accurate to the minute
+  const precision = raw.some((r) => r.parts.sec) || /\d{1,2}[:.]\d{2}[:.]\d{2}/.test(lines.slice(0, 50).join('\n')) ? 1000 : 60000
   const messages = []
   for (const r of raw) {
     const ts = toTimestamp(order, r.parts)
@@ -107,5 +109,5 @@ export function parseWhatsApp(text) {
   const counts = {}
   for (const m of messages) counts[m.sender] = (counts[m.sender] || 0) + 1
   const participants = Object.keys(counts).sort((x, y) => counts[y] - counts[x])
-  return { messages, participants, format: order }
+  return { messages, participants, format: order, precision }
 }

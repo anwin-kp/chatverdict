@@ -1,7 +1,7 @@
 // Bring-your-own-key AI calls, made directly from the browser.
 // The key never leaves the user's device except to go to the provider they picked.
 
-import { formatDuration } from './stats.js'
+import { formatDuration, formatReply } from './stats.js'
 import { localDate } from './dates.js'
 
 export const PROVIDERS = {
@@ -184,7 +184,7 @@ function statsBlock(stats) {
       (p) =>
         `- ${p.name}: ${p.messages} msgs (${Math.round(p.share * 100)}%), ${p.avgWords.toFixed(1)} words/msg, ` +
         `started ${p.initiations}/${stats.sessions} conversations (${Math.round(p.initiationShare * 100)}%), ` +
-        `median reply ${formatDuration(p.medianReplyMs)}, ${p.doubleTexts} double-texts, ${p.questions} questions, ` +
+        `median reply ${formatReply(p.medianReplyMs, stats.precision)}, ${p.doubleTexts} double-texts, ${p.questions} questions, ` +
         `${p.lateNight} late-night msgs, ${p.emojis} emojis, ${p.media} media, ${p.deleted} deleted, effort index ${p.effort}/100` +
         (p.replyBuckets ? `, replies within 5 min ${Math.round(((p.replyBuckets[0] + p.replyBuckets[1]) / Math.max(1, p.replyBuckets.reduce((a, b) => a + b, 0))) * 100)}%` : '')
     )
@@ -197,7 +197,7 @@ function statsBlock(stats) {
         b.people
           .filter((p) => p.messages)
           .slice(0, 8)
-          .map((p) => `${p.name} ${Math.round(p.share * 100)}%, started ${p.initiations}, reply ${formatDuration(p.medianReplyMs)}`)
+          .map((p) => `${p.name} ${Math.round(p.share * 100)}%, started ${p.initiations}, reply ${formatReply(p.medianReplyMs, stats.precision)}`)
           .join('; ')
     )
     .join('\n')

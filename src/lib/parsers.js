@@ -72,7 +72,7 @@ function finish(messages, source) {
   const counts = {}
   for (const m of messages) counts[m.sender] = (counts[m.sender] || 0) + 1
   const participants = Object.keys(counts).sort((a, b) => counts[b] - counts[a])
-  return { messages, participants, source }
+  return { messages, participants, source, precision: source === 'Telegram' ? 1000 : 1 }
 }
 
 /**
