@@ -35,7 +35,7 @@ const GUIDES = {
   },
 }
 
-export default function Upload({ onFiles, onSample, error, parsing }) {
+export default function Upload({ onFiles, onSample, error, parsing, threads, onPickThread }) {
   const input = useRef(null)
   const [drag, setDrag] = useState(false)
   const [guide, setGuide] = useState('android')
@@ -89,6 +89,20 @@ export default function Upload({ onFiles, onSample, error, parsing }) {
         />
       </section>
       {error && <p className="error center fade-in">{error}</p>}
+
+      {threads && (
+        <section className="card fade-in">
+          <h2>Which conversation?</h2>
+          <p className="muted small">Your download has {threads.length} chats. Pick one — it's only read on this device.</p>
+          <div className="thread-list">
+            {threads.slice(0, 50).map((t, i) => (
+              <button key={i} className="thread" onClick={() => onPickThread(t)}>
+                <span>{t.title}</span><span className="muted small">{t.count.toLocaleString()} msgs</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       <div className="center">
         <button className="ghost" onClick={onSample} disabled={!!parsing}>✨ Try it with a demo chat</button>

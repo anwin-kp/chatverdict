@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { PROVIDERS, listModels, sharedAvailable } from '../lib/ai.js'
 
 export default function Settings({ settings, onChange, onClose }) {
@@ -9,6 +9,19 @@ export default function Settings({ settings, onChange, onClose }) {
   const info = PROVIDERS[p]
 
   const set = (patch) => onChange({ ...settings, ...patch })
+  const dialog = useRef(null)
+
+  // Escape closes, background doesn't scroll, focus moves into the dialog
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  useEffect(() => {
+    const onKey = (e) => e.key === 'Escape' && closeRef.current()
+    document.addEventListener('keydown', onKey)
+    const prev = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    dialog.current?.querySelector('select, input, button')?.focus()
+    return () => { document.removeEventListener('keydown', onKey); document.body.style.overflow = prev }
+  }, [])
 
   const load = async () => {
     setLoadingModels(true)
@@ -26,10 +39,10 @@ export default function Settings({ settings, onChange, onClose }) {
 
   return (
     <div className="modal-bg" onClick={onClose}>
-      <div className="modal card" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Settings">
+      <div ref={dialog} className="modal card" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="AI settings">
         <div className="modal-head">
           <h2>AI settings</h2>
-          <button className="ghost" onClick={onClose}>✕</button>
+          <button className="ghost" onClick={onClose} aria-label="Close settings">✕</button>
         </div>
 
         {sharedAvailable() && (

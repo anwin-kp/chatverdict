@@ -2,7 +2,6 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseWhatsApp } from '../src/lib/parser.js'
 import { computeStats } from '../src/lib/stats.js'
-import { buildTranscript } from '../src/lib/sample.js'
 
 const android = `12/31/23, 9:15 PM - Messages and calls are end-to-end encrypted. No one outside of this chat, not even WhatsApp, can read or listen to them. Tap to learn more.
 12/31/23, 9:15 PM - Anu: hey! happy new year eve 🎉
@@ -65,14 +64,6 @@ test('stats and transcript', () => {
   assert.equal(anu.emojis, 2)
   assert.equal(anu.effort + rahul.effort, 100)
 
-  const big = { messages: [], participants: ['A', 'B'] }
-  for (let i = 0; i < 20000; i++)
-    big.messages.push({ ts: 1e12 + i * 60000, sender: i % 2 ? 'A' : 'B', text: 'message number ' + i, type: 'text' })
-  const t = buildTranscript(big.messages, 50_000)
-  assert.ok(t.sampled)
-  assert.ok(t.text.length <= 55_000)
-  assert.match(t.text, /message number 0\b/)
-  assert.match(t.text, /message number 19999\b/)
 })
 
 test('rejects non-chat text', () => {

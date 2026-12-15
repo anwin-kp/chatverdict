@@ -64,7 +64,7 @@ test('quote verification', () => {
   assert.equal(verifyQuote(idx, 'message 3-2 about the weekend plan').ok, true)
   assert.equal(verifyQuote(idx, 'I will always love you forever').ok, false)
 
-  const report = {
+  let report = {
     who_cares_more: {
       winner: 'anu', scores: { anu: 3, RAHUL: 1 },
       evidence: [{ quote: 'you are honestly my favourite person' }, { quote: 'made up line that never happened' }],
@@ -72,7 +72,7 @@ test('quote verification', () => {
     people: [{ name: 'Rahul ', evidence: [{ quote: 'invented' }] }],
     best_moment: { quote: 'a fake moment' },
   }
-  verifyReport(report, chat.messages, chat.participants)
+  report = verifyReport(report, chat.messages, chat.participants)
   assert.equal(report.who_cares_more.winner, 'Anu')
   assert.deepEqual(report.who_cares_more.scores, { Anu: 75, Rahul: 25 })
   assert.equal(report.who_cares_more.evidence.length, 1)
@@ -156,4 +156,32 @@ test('analyse: deep mode reads every part', async () => {
   assert.ok(out.coverage.parts >= 3)
   assert.equal(calls.length, out.coverage.parts + 1)
   assert.equal(out.report.title, 'final')
+})
+
+test('anonymise hides names inside messages and restores them', async () => {
+  const { anonymise, deAnonymise } = await import('../src/lib/anonymise.js')
+  const chat = {
+    participants: ['Rahul Nair', 'സന്ദീപ്', 'Al'],
+    messages: [
+      { ts: 1, sender: 'Rahul Nair', text: 'സന്ദീപ് are you coming? @Rahul says hi. Rahulx is not a name', type: 'text' },
+      { ts: 2, sender: 'Al', text: 'Also also Al', type: 'text' },
+    ],
+  }
+  const { chat: a, alias } = anonymise(chat)
+  assert.equal(a.messages[0].sender, 'Person A')
+  assert.equal(a.messages[0].text, 'Person B are you coming? @Person A says hi. Rahulx is not a name')
+  assert.equal(a.messages[1].text, 'Also also Person C') // 'Also' is not touched
+  const back = deAnonymise({ s: 'Person A and Person B', scores: { 'Person C': 1 } }, alias)
+  assert.deepEqual(back, { s: 'Rahul Nair and സന്ദീപ്', scores: { Al: 1 } })
+})
+
+test('normalizeReport survives junk output', async () => {
+  const { normalizeReport } = await import('../src/lib/verify.js')
+  const r = normalizeReport({ title: 42, people: [null, { name: 'A', green_flags: 'kind' }], who_cares_more: { scores: [{ name: 'A', score: 60 }] }, awards: 'x' })
+  assert.equal(r.title, '42')
+  assert.equal(r.people.length, 1)
+  assert.deepEqual(r.people[0].green_flags, ['kind'])
+  assert.deepEqual(r.who_cares_more.scores, { A: 60 })
+  assert.deepEqual(r.awards, [])
+  assert.equal(normalizeReport(null).title, 'The Verdict')
 })

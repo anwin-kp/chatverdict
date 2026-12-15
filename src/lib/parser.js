@@ -6,7 +6,7 @@ const LINE_RE =
   /^\[?(\d{1,4})[/.\-](\d{1,2})[/.\-](\d{1,4}),?\s+(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?\s*([AaPp]\.?\s?[Mm]\.?)?\]?\s*(?:[-–—]\s*)?(.*)$/
 
 const MEDIA_RE =
-  /^(<media omitted>|<attached: .*>|(image|video|audio|sticker|gif|document|contact card) omitted|.*\.(jpg|jpeg|png|webp|mp4|opus|pdf) \(file attached\))$/i
+  /^(<media omitted>|<[^<>]* omitted>|<attached: .*>|null|(image|video|audio|sticker|gif|document|contact card) omitted|.*\.(jpg|jpeg|png|webp|mp4|opus|pdf) \(file attached\))$/i
 const DELETED_RE = /^(this message was deleted|you deleted this message)\.?$/i
 // iOS puts some system notices under a person's name
 const SYSTEM_TEXT_RE =

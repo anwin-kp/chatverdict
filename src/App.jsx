@@ -10,44 +10,37 @@ import StatsView from './components/StatsView.jsx'
 import ReportView from './components/ReportView.jsx'
 import Settings from './components/Settings.jsx'
 import Loader from './components/Loader.jsx'
+import { anonymise, deAnonymise } from './lib/anonymise.js'
 
-// Replace names with "Person A/B/…" before sending, then swap them back in the report.
-function anonymise(chat) {
-  const alias = {}
-  chat.participants.forEach((p, i) => {
-    alias[p] = `Person ${i < 26 ? String.fromCharCode(65 + i) : i + 1}`
-  })
-  return {
-    alias,
-    chat: {
-      participants: chat.participants.map((p) => alias[p]),
-      messages: chat.messages.map((m) => ({ ...m, sender: alias[m.sender] })),
-    },
-  }
-}
-
-function deAnonymise(obj, alias) {
-  const pairs = Object.entries(alias).sort((a, b) => b[1].length - a[1].length)
-  const swap = (s) => pairs.reduce((acc, [real, fake]) => acc.split(fake).join(real), s)
-  const walk = (v) => {
-    if (typeof v === 'string') return swap(v)
-    if (Array.isArray(v)) return v.map(walk)
-    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, val]) => [swap(k), walk(val)]))
-    return v
-  }
-  return walk(obj)
+// Parse off the main thread; fall back to the main thread on browsers without module workers.
+async function parseDirect(files) {
+  const { parseAny } = await import('./lib/parsers.js')
+  const chat = parseAny(files)
+  return { chat, stats: computeStats(chat) }
 }
 
 function parseInWorker(files, onStage) {
   return new Promise((resolve, reject) => {
-    const w = new Worker(new URL('./lib/worker.js', import.meta.url), { type: 'module' })
+    let w
+    let heard = false
+    try {
+      w = new Worker(new URL('./lib/worker.js', import.meta.url), { type: 'module' })
+    } catch {
+      parseDirect(files).then(resolve, reject)
+      return
+    }
     w.onmessage = (e) => {
+      heard = true
       const d = e.data
       if (d.stage) onStage(d.stage)
       if (d.error) { w.terminate(); reject(new Error(d.error)) }
       if (d.done) { w.terminate(); resolve(d) }
     }
-    w.onerror = (e) => { w.terminate(); reject(new Error(e.message || 'Could not read this file.')) }
+    w.onerror = (e) => {
+      w.terminate()
+      if (!heard) parseDirect(files).then(resolve, reject)
+      else reject(new Error(e.message || 'Could not read this file.'))
+    }
     w.postMessage({ files })
   })
 }
@@ -65,6 +58,7 @@ export default function App() {
   const [report, setReport] = useState(null)
   const [progress, setProgress] = useState(null)
   const [deep, setDeep] = useState(false)
+  const [threads, setThreads] = useState(null)
   const abortRef = useRef(null)
 
   useEffect(() => saveSettings(settings), [settings])
@@ -74,7 +68,7 @@ export default function App() {
     try {
       const { chat, stats } = await parseInWorker(files, setParsing)
       setData({ chat, stats })
-      setTitle(name)
+      setTitle(name || chat.title || null)
       setChatType(chat.participants.length > 2 ? 'Friend group' : 'Friend')
       window.scrollTo({ top: 0, behavior: 'smooth' })
     } catch (e) {
@@ -86,9 +80,13 @@ export default function App() {
 
   const onFiles = async (fileList) => {
     try {
+      const list = [...fileList]
+      const size = list.reduce((s, f) => s + f.size, 0)
+      if (size > 500e6) throw new Error('That file is over 500 MB. Export the chat "Without media" — it will be a few MB.')
       setParsing('Opening file…')
-      const files = await readChatFiles([...fileList])
-      await load(files, titleFromFileName(files[0].name) || titleFromFileName(fileList[0]?.name))
+      const files = await readChatFiles(list)
+      if (files.threads) { setParsing(''); setThreads(files.threads); return }
+      await load(files, titleFromFileName(files[0].name) || titleFromFileName(list[0]?.name))
     } catch (e) {
       setParsing(''); setError(e.message)
     }
@@ -154,6 +152,8 @@ export default function App() {
           onSample={() => load([{ name: 'sample.txt', text: SAMPLE_CHAT }], 'Maya & Leo (demo)')}
           error={error}
           parsing={parsing}
+          threads={threads}
+          onPickThread={(t) => { setThreads(null); load(t.files, t.title) }}
         />
       )}
 
@@ -175,7 +175,10 @@ export default function App() {
           <section className="card fade-in" id="verdict-form">
             <h2>Get the verdict</h2>
             {!ownKey && keyReady && (
-              <p className="note small">✨ Free mode — no key needed. Busy times may be slower; <button className="link" onClick={() => setShowSettings(true)}>add your own free key</button> for no limits.</p>
+              <p className="note small">
+                ✨ Free mode — no key needed. Your chat is sent to Google Gemini's free tier, where Google may use it to improve its products; keep "Hide names" on, or{' '}
+                <button className="link" onClick={() => setShowSettings(true)}>use your own key</button> for more privacy and no shared limits.
+              </p>
             )}
             <p className="muted small">
               The Judge reads the <b>whole</b> chat (long chats are read in parts), sticks to the real numbers above, and every quote is fact-checked against your messages.
@@ -234,7 +237,7 @@ export default function App() {
       {showSettings && <Settings settings={settings} onChange={setSettings} onClose={() => setShowSettings(false)} />}
 
       <footer className="footer">
-        Free &amp; open source · No servers, no tracking ·{' '}
+        Free &amp; open source · No servers, no tracking, no analytics · Chats go only to the AI provider you use ·{' '}
         <a href="https://github.com/anwin-kp/chatverdict" target="_blank" rel="noreferrer">GitHub</a>
       </footer>
     </div>

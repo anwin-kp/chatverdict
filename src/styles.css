@@ -211,3 +211,7 @@ blockquote { margin: 8px 0; padding: 12px 16px; border-left: 4px solid var(--pin
 }
 
 .link { background: none; border: 0; padding: 0; color: var(--blue); text-decoration: underline; font: inherit; cursor: pointer; border-radius: 0; }
+
+.thread-list { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow-y: auto; }
+.thread { display: flex; justify-content: space-between; gap: 10px; text-align: left; border-radius: 12px; background: var(--card2); color: var(--text); }
+.thread:hover { border-color: var(--pink); }

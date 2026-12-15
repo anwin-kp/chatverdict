@@ -1,4 +1,5 @@
 import JSZip from 'jszip'
+import { fixMeta } from './parsers.js'
 
 // Reads an uploaded export into [{ name, text }]. Handles .txt, .json and .zip
 // (WhatsApp iPhone zips, Instagram/Messenger downloads with several message_N.json files).
@@ -18,8 +19,26 @@ export async function readChatFiles(fileList) {
         // Instagram zips can hold many threads: keep only the folder with the most message files
         const byDir = {}
         for (const j of jsons) (byDir[j.name.replace(/[^/]+$/, '')] ??= []).push(j)
-        const best = Object.values(byDir).sort((a, b) => b.length - a.length)[0]
-        for (const j of best) out.push({ name: j.name, text: await j.async('string') })
+        const dirs = Object.values(byDir)
+        if (dirs.length > 1) {
+          // A full Instagram/Messenger download: let the user pick the conversation
+          const threads = []
+          for (const files of dirs) {
+            const loaded = await Promise.all(files.map(async (j) => ({ name: j.name, text: await j.async('string') })))
+            let title = files[0].name.split('/').slice(-2, -1)[0]
+            let count = 0
+            for (const f of loaded) {
+              try { const js = JSON.parse(f.text); if (js.title) title = fixMeta(js.title); count += js.messages?.length || 0 } catch { /* skip */ }
+            }
+            if (count) threads.push({ title, count, files: loaded })
+          }
+          threads.sort((a, b) => b.count - a.count)
+          if (threads.length === 1) return threads[0].files
+          const res = []
+          res.threads = threads
+          return res
+        }
+        for (const j of dirs[0]) out.push({ name: j.name, text: await j.async('string') })
       } else if (txt) {
         out.push({ name: txt.name, text: await txt.async('string') })
       } else {

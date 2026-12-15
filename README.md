@@ -19,6 +19,7 @@ Hosting costs nothing, and you never handle anyone's chats or keys.
 - **The whole chat is read.** Short chats go to the model in full. Long chats are split into parts, each part is summarised (with exact key quotes), and the verdict is written from all the notes plus the most recent messages verbatim.
 - **Numbers are ground truth.** Per-person and phase-by-phase stats are computed exactly in the browser and given to the model, which must not contradict them. The report shows "The Judge says" next to "The numbers say".
 - **Quotes are fact-checked.** Every quote the AI cites is matched against the real messages (exact, stitched or ≥85% word match). Quotes it can't find are removed, and the rest are shown with ✓ verified, the real sender and the date.
+- **Names are hidden properly.** With "Hide names" on, names are replaced everywhere, including inside messages ("@Rahul", "Rahul are you coming?"), so the AI never mistakes one person for two.
 - **Robust calls.** Rate limits and server errors are retried with backoff, broken JSON is repaired automatically, and a run can be cancelled.
 
 ## Run locally
@@ -88,6 +89,13 @@ test/               node:test unit tests
 - iMessage export support
 - Group-chat awards (the ghost, the hype person, the night owl…)
 - Optional free tier via a Cloudflare Worker proxy holding your own Gemini key
+
+## Security & privacy
+
+- No backend, no analytics, no cookies. Parsing runs in a Web Worker on the device.
+- A strict Content-Security-Policy is added to production builds (scripts only from the site itself).
+- Chats go only to the AI provider in use. In free mode that is Google Gemini's free tier, where Google may use inputs to improve its products. The UI says this.
+- Messages are treated as data: the prompt tells the model to ignore instructions inside the chat.
 
 ## Privacy & ethics
 

@@ -1,3 +1,4 @@
+import { localDate } from './dates.js'
 // Computes chat statistics entirely in the browser.
 
 const SESSION_GAP = 6 * 60 * 60 * 1000 // a new "conversation" starts after 6h of silence
@@ -53,7 +54,7 @@ export function computeStats({ messages, participants }) {
     const mk = monthKey(m.ts)
     monthly[mk] ??= {}
     monthly[mk][m.sender] = (monthly[mk][m.sender] || 0) + 1
-    const dk = d.toISOString().slice(0, 10)
+    const dk = localDate(m.ts)
     daily[dk] = (daily[dk] || 0) + 1
     if (d.getHours() < 5) p.lateNight++
 

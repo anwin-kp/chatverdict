@@ -28,11 +28,11 @@ export function parseTelegram(json) {
       edited: !!m.edited,
     })
   }
-  return finish(messages, 'Telegram')
+  return { ...finish(messages, 'Telegram'), title: json.name || null }
 }
 
 // Meta exports store UTF-8 bytes as Latin-1 code points ("ðŸ˜‚" instead of 😂).
-function fixMeta(s) {
+export function fixMeta(s) {
   if (typeof s !== 'string') return ''
   try {
     const bytes = Uint8Array.from(s, (c) => c.charCodeAt(0) & 0xff)
@@ -63,7 +63,7 @@ export function parseMeta(jsons) {
       })
     }
   }
-  return finish(messages, src)
+  return { ...finish(messages, src), title: fixMeta(jsons[0]?.title || '') || null }
 }
 
 function finish(messages, source) {
