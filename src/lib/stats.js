@@ -1,0 +1,162 @@
+// Computes chat statistics entirely in the browser.
+
+const SESSION_GAP = 6 * 60 * 60 * 1000 // a new "conversation" starts after 6h of silence
+const DOUBLE_TEXT_GAP = 20 * 60 * 1000 // texting again after 20 min with no reply
+const MAX_REPLY = 24 * 60 * 60 * 1000 // ignore "replies" slower than a day
+const EMOJI_RE = /\p{Extended_Pictographic}/gu
+
+const STOP = new Set(
+  `a an the and or but if then so to of in on at for with from by is are was were be been am i you he she it we they me him her us them my your his its our their this that these those there here what which who whom when where why how not no yes ok okay do does did done have has had will would can could should just like im i'm its it's dont don't u ur r ya ye yeah yea oh ah haha hahaha lol lmao omg na nah too also very really all any some more most much get got go going gonna wanna one about up out as than into over then now still even only well sure know think want see say said let lets let's ll ve re s t m d`.split(/\s+/)
+)
+
+const median = (arr) => {
+  if (!arr.length) return null
+  const s = [...arr].sort((a, b) => a - b)
+  const mid = s.length >> 1
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2
+}
+
+const top = (counter, n) =>
+  Object.entries(counter).sort((a, b) => b[1] - a[1]).slice(0, n)
+
+const monthKey = (ts) => {
+  const d = new Date(ts)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+
+export function computeStats({ messages, participants }) {
+  const people = {}
+  for (const p of participants) {
+    people[p] = {
+      name: p, messages: 0, words: 0, media: 0, deleted: 0, emojis: 0, questions: 0,
+      lateNight: 0, initiations: 0, doubleTexts: 0, lastWord: 0, replyTimes: [],
+      longest: '', emojiCount: {}, wordCount: {},
+    }
+  }
+
+  const hourly = Array(24).fill(0)
+  const weekday = Array(7).fill(0)
+  const monthly = {} // month -> { person: count }
+  const daily = {}
+  let sessions = 0
+
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i]
+    const prev = messages[i - 1]
+    const next = messages[i + 1]
+    const p = people[m.sender]
+    const d = new Date(m.ts)
+
+    p.messages++
+    hourly[d.getHours()]++
+    weekday[d.getDay()]++
+    const mk = monthKey(m.ts)
+    monthly[mk] ??= {}
+    monthly[mk][m.sender] = (monthly[mk][m.sender] || 0) + 1
+    const dk = d.toISOString().slice(0, 10)
+    daily[dk] = (daily[dk] || 0) + 1
+    if (d.getHours() < 5) p.lateNight++
+
+    if (m.type === 'media') p.media++
+    if (m.type === 'deleted') p.deleted++
+    if (m.type === 'text') {
+      const words = m.text.split(/\s+/).filter(Boolean)
+      p.words += words.length
+      if (m.text.includes('?')) p.questions++
+      if (m.text.length > p.longest.length) p.longest = m.text
+      for (const e of m.text.match(EMOJI_RE) || []) {
+        p.emojis++
+        p.emojiCount[e] = (p.emojiCount[e] || 0) + 1
+      }
+      for (let w of words) {
+        w = w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '')
+        if (w.length < 3 || STOP.has(w) || /^\d+$/.test(w) || w.startsWith('http')) continue
+        p.wordCount[w] = (p.wordCount[w] || 0) + 1
+      }
+    }
+
+    // Conversation starters and enders
+    if (!prev || m.ts - prev.ts > SESSION_GAP) {
+      p.initiations++
+      sessions++
+    }
+    if (!next || next.ts - m.ts > SESSION_GAP) p.lastWord++
+
+    if (prev) {
+      const gap = m.ts - prev.ts
+      if (prev.sender !== m.sender && gap <= MAX_REPLY) p.replyTimes.push(gap)
+      if (prev.sender === m.sender && gap >= DOUBLE_TEXT_GAP && gap <= SESSION_GAP) p.doubleTexts++
+    }
+  }
+
+  const total = messages.length
+  const list = participants.map((name) => {
+    const p = people[name]
+    const med = median(p.replyTimes)
+    return {
+      name,
+      messages: p.messages,
+      share: p.messages / total,
+      words: p.words,
+      avgWords: p.messages ? p.words / Math.max(1, p.messages - p.media - p.deleted) : 0,
+      media: p.media,
+      deleted: p.deleted,
+      emojis: p.emojis,
+      questions: p.questions,
+      lateNight: p.lateNight,
+      initiations: p.initiations,
+      initiationShare: sessions ? p.initiations / sessions : 0,
+      doubleTexts: p.doubleTexts,
+      lastWord: p.lastWord,
+      medianReplyMs: med,
+      longest: p.longest.slice(0, 400),
+      topEmojis: top(p.emojiCount, 5),
+      topWords: top(p.wordCount, 8),
+    }
+  })
+
+  // "Effort score": rough heuristic of who puts in more. 0-100, relative within the chat.
+  const fastest = Math.min(...list.map((p) => p.medianReplyMs ?? Infinity))
+  for (const p of list) {
+    const replySpeed = p.medianReplyMs ? Math.min(1, (fastest || 1) / p.medianReplyMs) : 0
+    const raw =
+      0.3 * p.initiationShare +
+      0.25 * p.share +
+      0.2 * replySpeed +
+      0.15 * Math.min(1, p.doubleTexts / Math.max(1, p.messages / 50)) +
+      0.1 * Math.min(1, p.questions / Math.max(1, p.messages / 5))
+    p.effortRaw = raw
+  }
+  const sumRaw = list.reduce((s, p) => s + p.effortRaw, 0) || 1
+  for (const p of list) p.effort = Math.round((p.effortRaw / sumRaw) * 100)
+
+  const months = Object.keys(monthly).sort()
+  const busiest = top(daily, 1)[0]
+  const allEmoji = {}
+  for (const name of participants)
+    for (const [e, c] of Object.entries(people[name].emojiCount)) allEmoji[e] = (allEmoji[e] || 0) + c
+
+  return {
+    total,
+    participants: list,
+    isGroup: participants.length > 2,
+    first: messages[0].ts,
+    last: messages[messages.length - 1].ts,
+    activeDays: Object.keys(daily).length,
+    sessions,
+    busiestDay: busiest ? { date: busiest[0], count: busiest[1] } : null,
+    hourly,
+    weekday,
+    monthly: months.map((m) => ({ month: m, ...monthly[m], total: Object.values(monthly[m]).reduce((a, b) => a + b, 0) })),
+    topEmojis: top(allEmoji, 8),
+  }
+}
+
+export function formatDuration(ms) {
+  if (ms == null) return '—'
+  const s = ms / 1000
+  if (s < 60) return `${Math.round(s)}s`
+  if (s < 3600) return `${Math.round(s / 60)}m`
+  if (s < 86400) return `${(s / 3600).toFixed(1)}h`
+  return `${(s / 86400).toFixed(1)}d`
+}
