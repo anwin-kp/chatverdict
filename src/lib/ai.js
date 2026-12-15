@@ -56,8 +56,10 @@ export const CONTEXT_CHARS = {
 }
 
 export const CHAT_TYPES = [
-  'Relationship', 'Crush', 'Situationship', 'Ex', 'Best friend',
-  'Friend group', 'Family', 'Long distance', 'Work',
+  'Friend', 'Best friend', 'Friend group',
+  'Relationship', 'Crush', 'Situationship', 'Long distance', 'Ex',
+  'Sibling', 'Parent', 'Family',
+  'Classmate', 'Roommate', 'Work', 'Other',
 ]
 
 export const TONES = {
@@ -67,6 +69,12 @@ export const TONES = {
 }
 
 const TYPE_FOCUS = {
+  Friend: 'A friendship (not romantic — never imply romance). Focus on how close they are, who reaches out, shared interests, banter and whether the friendship is growing or fading.',
+  Sibling: 'A sibling chat. Focus on sibling dynamics: teasing, support, who checks in, family logistics. Keep it affectionate.',
+  Parent: 'A parent–child chat. Focus on care, check-ins, generational humour and who initiates. Keep it warm and respectful.',
+  Classmate: 'Classmates. Focus on study help, deadlines, who asks vs who answers, and how close they are beyond class.',
+  Roommate: 'Roommates. Focus on chores, bills, plans, shared-space friction and friendship.',
+  Other: 'Relationship type not specified — infer it from the chat itself and do not assume romance.',
   Relationship: 'Focus on effort balance, affection, conflict and repair, and how the relationship has evolved.',
   Crush: 'Focus on signs of interest from each side: who initiates, reply speed, questions, flirting, effort. Be honest if interest looks one-sided.',
   Situationship: 'Focus on mixed signals, who is more invested, and whether this is heading somewhere.',

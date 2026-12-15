@@ -74,7 +74,7 @@ export default function App() {
       const { chat, stats } = await parseInWorker(files, setParsing)
       setData({ chat, stats })
       setTitle(name)
-      setChatType(chat.participants.length > 2 ? 'Friend group' : 'Relationship')
+      setChatType(chat.participants.length > 2 ? 'Friend group' : 'Friend')
       window.scrollTo({ top: 0, behavior: 'smooth' })
     } catch (e) {
       setError(e.message)
