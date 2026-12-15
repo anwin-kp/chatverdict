@@ -43,7 +43,7 @@ export const PROVIDERS = {
 export const SHARED = {
   proxyUrl: import.meta.env?.VITE_SHARED_PROXY_URL || '',
   apiKey: import.meta.env?.VITE_SHARED_GEMINI_KEY || '',
-  model: import.meta.env?.VITE_SHARED_MODEL || 'gemini-flash-latest',
+  model: import.meta.env?.VITE_SHARED_MODEL || '', // empty = fastest free model with automatic fallbacks
 }
 export const sharedAvailable = () => !!(SHARED.proxyUrl || SHARED.apiKey)
 
@@ -92,8 +92,6 @@ const fmtTs = (ts) => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 const fmtDate = (ts) => new Date(ts).toISOString().slice(0, 10)
-const toLine = (m) =>
-  `[${fmtTs(m.ts)}] ${m.sender}: ${m.type === 'text' ? m.text.replace(/\n+/g, ' / ') : m.type === 'media' ? '<media>' : '<deleted>'}`
 
 // ---------- prompts ----------
 
@@ -172,6 +170,7 @@ Chat type: ${chatType}. ${TYPE_FOCUS[chatType] || ''}
 Accuracy rules (most important):
 - The stats were computed from the full chat and are facts. Never contradict them. Cite real numbers.
 - "who_cares_more" must follow from the evidence: initiation share, reply speed, effort, affection, questions, follow-through. If stats and messages disagree, say so and explain. Use "confidence": "low" when the signal is weak or the chat is short.
+- The transcript shows a "--- YYYY-MM-DD ---" line for each day, then "HH:MM Name: message".
 - Every "quote" must be copied character-for-character from a single message in the transcript or notes. Never paraphrase inside "quote" and never invent. Quotes that can't be found are deleted automatically.
 - Only mention events, jokes and topics that actually appear. If unsure, leave it out.
 - Use participant names exactly as written.
@@ -211,7 +210,7 @@ const sleep = (ms, signal) =>
   })
 
 class ProviderError extends Error {
-  constructor(msg, status, retryAfter) { super(msg); this.status = status; this.retryAfter = retryAfter }
+  constructor(msg, status, retryAfter, raw = '') { super(msg); this.status = status; this.retryAfter = retryAfter; this.raw = raw }
 }
 
 async function post(url, headers, body, signal) {
@@ -226,7 +225,7 @@ async function post(url, headers, body, signal) {
   if (!res.ok) {
     const msg = data?.error?.message || data?.message || res.statusText
     const ra = Number(res.headers.get('retry-after')) || Number((msg.match(/retry in ([\d.]+)s/i) || [])[1]) || 0
-    throw new ProviderError(friendlyError(res.status, msg), res.status, ra)
+    throw new ProviderError(friendlyError(res.status, msg), res.status, ra, msg)
   }
   return data
 }
@@ -287,18 +286,48 @@ async function rawCall({ provider, apiKey, model, baseUrl, proxyUrl }, { system,
   return data?.choices?.[0]?.message?.content || ''
 }
 
-// Retries rate limits and server hiccups with backoff.
+// Free Gemini quotas are per model, so on a rate limit we hop to another model
+// instead of sitting in a queue. Order: fastest / most generous free limits first.
+export const GEMINI_FALLBACKS = [
+  'gemini-flash-lite-latest', 'gemini-2.5-flash-lite', 'gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.0-flash',
+]
+
+const MAX_TOTAL_WAIT = 45_000 // never sit in a retry queue for more than ~45s overall
+
+// Retries rate limits and server hiccups: switch model first, short backoff second.
 async function call(cfg, prompt, { signal, onWait } = {}) {
-  const delays = [4000, 12000, 30000]
+  cfg._waited ??= 0
+  cfg._dead ??= new Set()
+  const delays = [3000, 8000, 15000]
   for (let attempt = 0; ; attempt++) {
     try {
       return await rawCall(cfg, prompt, signal)
     } catch (e) {
-      const retryable = e instanceof ProviderError && (e.status === 429 || e.status >= 500 || e.status === 0)
-      if (retryable && attempt >= delays.length && cfg.shared && e.status === 429)
-        throw new Error('The free shared key is busy right now (too many people using it). Try again in a few minutes, or add your own free Gemini key in Settings for no waiting.')
-      if (!retryable || attempt >= delays.length) throw e
-      const wait = Math.min(60000, Math.max(delays[attempt], (e.retryAfter || 0) * 1000))
+      if (!(e instanceof ProviderError)) throw e
+      const limited = e.status === 429
+      const dailyQuota = limited && /per.?day|perday|daily/i.test(e.raw)
+      const missing = e.status === 404
+
+      // Gemini: try another model (each has its own free quota)
+      if (cfg.provider === 'gemini' && cfg.fallbacks && (limited || missing)) {
+        cfg._dead.add(cfg.model)
+        const next = cfg.fallbacks.find((m) => !cfg._dead.has(m))
+        if (next && (dailyQuota || missing || attempt > 0 || cfg.shared)) {
+          cfg.model = next
+          onWait?.(0, `Switching to ${next} (the other model was busy)…`)
+          continue
+        }
+      }
+
+      const retryable = limited || e.status >= 500 || e.status === 0
+      const wait = Math.min(20_000, Math.max(delays[attempt] || 0, (e.retryAfter || 0) * 1000))
+      if (!retryable || dailyQuota || attempt >= delays.length || cfg._waited + wait > MAX_TOTAL_WAIT) {
+        if (limited && cfg.shared)
+          throw new Error('The free shared key has hit Google\'s limit for now. Try again in a few minutes, or add your own free Gemini key in Settings (takes 1 minute) for instant results.')
+        if (dailyQuota) throw new Error('This key has used up its free requests for today. Try again tomorrow or use another key/provider.')
+        throw e
+      }
+      cfg._waited += wait
       onWait?.(wait)
       await sleep(wait, signal)
     }
@@ -339,8 +368,13 @@ function chunkLines(lines, size) {
   const chunks = []
   let cur = []
   let len = 0
+  let header = ''
   for (const l of lines) {
-    if (len + l.length > size && cur.length) { chunks.push(cur); cur = []; len = 0 }
+    if (len + l.length > size && cur.length) {
+      chunks.push(cur); cur = []; len = 0
+      if (header && !l.startsWith('---')) cur.push(header) // keep the date for the new part
+    }
+    if (l.startsWith('---')) header = l
     cur.push(l); len += l.length + 1
   }
   if (cur.length) chunks.push(cur)
@@ -355,62 +389,127 @@ async function pool(items, limit, fn) {
   return out
 }
 
+// Compact transcript: a date header once per day, then "HH:MM Name: text".
+// Saves ~30% of tokens versus a full timestamp on every line.
+function compactLines(messages) {
+  const out = []
+  let day = ''
+  for (const m of messages) {
+    const d = new Date(m.ts)
+    const dk = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+    if (dk !== day) { out.push(`--- ${dk} ---`); day = dk }
+    let t = m.type === 'text' ? m.text.replace(/\n+/g, ' / ') : m.type === 'media' ? '[media]' : '[deleted]'
+    if (t.length > 500) t = t.slice(0, 500) + '…'
+    out.push(`${pad(d.getHours())}:${pad(d.getMinutes())} ${m.sender}: ${t}`)
+  }
+  return out
+}
+
+// Fits the transcript into `budget` characters: everything if it fits, otherwise
+// the most recent ~40% verbatim plus evenly spaced windows from the rest of the history.
+export function fitTranscript(lines, budget) {
+  const size = (arr) => arr.reduce((n, l) => n + l.length + 1, 0)
+  if (size(lines) <= budget) return { text: lines.join('\n'), sampled: false }
+  const tailBudget = budget * 0.4
+  let i = lines.length - 1
+  let len = 0
+  while (i > 0 && len + lines[i].length < tailBudget) { len += lines[i].length + 1; i-- }
+  const tailStart = i + 1
+  const windows = 10
+  const per = (budget - len) / windows
+  const out = []
+  let lastEnd = 0
+  for (let w = 0; w < windows; w++) {
+    let start = Math.max(lastEnd, Math.floor((w / windows) * tailStart))
+    // start windows at a day header when one is close, so dates stay correct
+    for (let k = start; k > Math.max(lastEnd, start - 40); k--) if (lines[k].startsWith('---')) { start = k; break }
+    let l = 0
+    let j = start
+    const chunk = []
+    while (j < tailStart && l + lines[j].length < per) { chunk.push(lines[j]); l += lines[j].length + 1; j++ }
+    if (!chunk.length) continue
+    if (start > lastEnd) out.push(`[… ${start - lastEnd} lines skipped …]`)
+    if (!chunk[0].startsWith('---')) {
+      for (let k = start - 1; k >= 0; k--) if (lines[k].startsWith('---')) { out.push(lines[k]); break }
+    }
+    out.push(...chunk)
+    lastEnd = j
+  }
+  if (tailStart > lastEnd) out.push(`[… ${tailStart - lastEnd} lines skipped …]`)
+  if (!lines[tailStart]?.startsWith('---')) {
+    for (let k = tailStart - 1; k >= 0; k--) if (lines[k].startsWith('---')) { out.push(lines[k]); break }
+  }
+  out.push(...lines.slice(tailStart))
+  return { text: out.join('\n'), sampled: true }
+}
+
+// Characters per request for the quick single-call mode.
+const QUICK_CHARS = { shared: 120_000, gemini: 300_000, anthropic: 300_000, openai: 200_000, openrouter: 80_000, custom: 40_000 }
+
 /**
  * Generates the report.
- * Short chats: one call with the whole transcript.
- * Long chats: every part is summarised first (so nothing is skipped), then the
- * verdict is written from all the notes + the most recent messages + exact stats.
+ * quick (default): ONE request. Exact stats from the full chat + as much transcript as fits
+ *   (recent messages verbatim + windows from the whole history). Fast, friendly to free limits.
+ * deep: every message is read — long chats are summarised in parts, then judged.
  */
-export async function analyse({ cfg, chat, stats, chatType, tone, focus, signal, onProgress }) {
-  const lines = chat.messages.map(toLine)
+export async function analyse({ cfg, chat, stats, chatType, tone, focus, signal, onProgress, deep = false }) {
+  cfg = { ...cfg }
+  if (cfg.provider === 'gemini') {
+    cfg.model ||= cfg.shared ? GEMINI_FALLBACKS[0] : PROVIDERS.gemini.defaultModel
+    cfg.fallbacks = [cfg.model, ...GEMINI_FALLBACKS.filter((m) => m !== cfg.model)]
+  }
+  const lines = compactLines(chat.messages)
   const totalChars = lines.reduce((s, l) => s + l.length + 1, 0)
-  // The shared free key has tighter per-minute limits, so it gets a smaller budget
-  const budget = cfg.shared ? 300_000 : CONTEXT_CHARS[cfg.provider] || 40_000
   const system = systemPrompt({ tone, chatType })
   const header = `${focus ? `The user especially wants to know: ${focus}\n\n` : ''}${statsBlock(stats)}`
-  const wait = (ms) => onProgress?.({ note: `Rate limited — retrying in ${Math.round(ms / 1000)}s…` })
+  const wait = (ms, note) => onProgress?.({ note: note || `Busy — retrying in ${Math.round(ms / 1000)}s…` })
+  const quickBudget = cfg.shared ? QUICK_CHARS.shared : QUICK_CHARS[cfg.provider] || 40_000
+  const deepBudget = cfg.shared ? 200_000 : CONTEXT_CHARS[cfg.provider] || 40_000
+  const n = chat.messages.length
 
-  if (totalChars <= budget) {
-    onProgress?.({ step: 'judge', pct: 35, label: `The Judge is reading all ${lines.length.toLocaleString()} messages…` })
-    const report = await callJSON(cfg, { system, user: `${header}\n\nFull transcript:\n${lines.join('\n')}` }, { signal, onWait: wait })
-    return { report, coverage: { mode: 'full', read: lines.length, total: lines.length } }
+  if (!deep || totalChars <= quickBudget) {
+    const t = fitTranscript(lines, quickBudget)
+    onProgress?.({ step: 'judge', pct: 30, label: t.sampled
+      ? `The Judge is reading your chat (${n.toLocaleString()} messages, sampled across the whole history)…`
+      : `The Judge is reading all ${n.toLocaleString()} messages…` })
+    const user = `${header}
+
+Transcript${t.sampled ? ' (recent messages in full, plus evenly spaced excerpts from the whole history; skipped parts are marked — the stats above cover everything)' : ''}:
+${t.text}`
+    const report = await callJSON(cfg, { system, user }, { signal, onWait: wait })
+    return { report, coverage: { mode: t.sampled ? 'sampled' : 'full', total: n }, model: cfg.model }
   }
 
-  // Map: summarise each part
-  const partSize = Math.min(budget * 0.85, 180_000)
-  const chunks = chunkLines(lines, partSize)
-  const concurrency = cfg.shared ? 1 : cfg.provider === 'gemini' || cfg.provider === 'openrouter' ? 2 : 3
+  // Deep mode: map every part, then reduce.
+  const chunks = chunkLines(lines, Math.min(deepBudget * 0.85, 180_000))
   let done = 0
-  onProgress?.({ step: 'notes', pct: 10, label: `Long chat — reading it in ${chunks.length} parts…` })
-  const notes = await pool(chunks, concurrency, async (chunk, i) => {
+  onProgress?.({ step: 'notes', pct: 10, label: `Deep read — going through ${chunks.length} parts…` })
+  const notes = await pool(chunks, cfg.shared ? 1 : 2, async (chunk, i) => {
     try {
-      const n = await callJSON(cfg, notesPrompt(chunk.join('\n'), i, chunks.length, chatType), { signal, onWait: wait })
-      return { part: i + 1, ...n }
+      const nt = await callJSON(cfg, notesPrompt(chunk.join('\n'), i, chunks.length, chatType), { signal, onWait: wait })
+      return { part: i + 1, ...nt }
     } catch (e) {
       if (e.name === 'AbortError') throw e
-      return { part: i + 1, period: `${chunk[0].slice(1, 11)} → ${chunk[chunk.length - 1].slice(1, 11)}`, summary: '(this part could not be analysed)' }
+      if (/free shared key|used up/i.test(e.message)) throw e
+      return { part: i + 1, summary: '(this part could not be analysed)' }
     } finally {
       done++
       onProgress?.({ step: 'notes', pct: 10 + Math.round((done / chunks.length) * 60), label: `Read part ${done} of ${chunks.length}…` })
     }
   })
 
-  // Reduce: write the verdict
   onProgress?.({ step: 'judge', pct: 75, label: 'The Judge is writing the verdict…' })
   const notesText = JSON.stringify(notes)
-  const tailBudget = Math.max(10_000, Math.min(budget - notesText.length - header.length - 20_000, budget * 0.35))
-  const tail = []
-  let len = 0
-  for (let i = lines.length - 1; i >= 0 && len + lines[i].length < tailBudget; i--) { tail.unshift(lines[i]); len += lines[i].length + 1 }
+  const tail = fitTranscript(lines, Math.max(10_000, Math.min(deepBudget - notesText.length - header.length - 20_000, deepBudget * 0.35)))
   const user = `${header}
 
 Notes on every part of the chat, in order (quotes inside are exact):
 ${notesText}
 
-Most recent ${tail.length.toLocaleString()} messages, verbatim:
-${tail.join('\n')}`
+Recent messages:
+${tail.text}`
   const report = await callJSON(cfg, { system, user }, { signal, onWait: wait })
-  return { report, coverage: { mode: 'parts', parts: chunks.length, read: lines.length, total: lines.length } }
+  return { report, coverage: { mode: 'parts', parts: chunks.length, total: n }, model: cfg.model }
 }
 
 // Back-compat helpers

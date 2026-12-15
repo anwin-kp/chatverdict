@@ -111,25 +111,49 @@ test('analyse: short chat sends the full transcript in one call', async () => {
   assert.match(user, /favourite person/)
 })
 
-test('analyse: long chat is read in parts, retries rate limits', async () => {
+test('analyse: quick mode is one request even for long chats; falls back to another model on 429', async () => {
   const big = { participants: ['A', 'B'], messages: [] }
-  for (let i = 0; i < 6000; i++)
-    big.messages.push({ ts: 1.7e12 + i * 600000, sender: i % 3 ? 'A' : 'B', text: `line ${i} ` + 'x'.repeat(20), type: 'text' })
-  let limited = false
-  const calls = mockFetch((body, n) => {
-    if (n === 2 && !limited) { limited = true; return { status: 503 } }
-    const sys = body.systemInstruction.parts[0].text
-    return sys.includes('analysing part') ? { summary: 'notes', key_moments: [] } : { title: 'final' }
-  })
+  for (let i = 0; i < 12000; i++)
+    big.messages.push({ ts: 1.7e12 + i * 600000, sender: i % 3 ? 'A' : 'B', text: `line ${i} ` + 'x'.repeat(30), type: 'text' })
   const stats = computeStats(big)
-  const progress = []
-  const ai = await import('../src/lib/ai.js')
-  // now with gemini and a tiny budget to force parts
-  ai.CONTEXT_CHARS.gemini = 50_000
-  calls.length = 0
-  const out = await analyse({ cfg: { provider: 'gemini', apiKey: 'k' }, chat: big, stats, chatType: 'Work', tone: 'honest', onProgress: (p) => progress.push(p) })
+  const models = []
+  mockFetch((body, n) => (n === 1 ? { status: 429 } : { title: 'quick' }))
+  const origFetch = globalThis.fetch
+  globalThis.fetch = (url, init) => { models.push(url.match(/models\/([^:]+)/)[1]); return origFetch(url, init) }
+  const notes = []
+  const out = await analyse({ cfg: { provider: 'gemini', apiKey: 'k', shared: true }, chat: big, stats, chatType: 'Friend', tone: 'honest', onProgress: (p) => notes.push(p) })
+  assert.equal(out.report.title, 'quick')
+  assert.equal(out.coverage.mode, 'sampled')
+  assert.equal(models.length, 2)
+  assert.notEqual(models[0], models[1]) // switched model instead of waiting
+  assert.equal(out.model, models[1])
+  assert.ok(notes.some((p) => /Switching/.test(p.note || '')))
+})
+
+test('fitTranscript keeps recent messages and dates', async () => {
+  const { fitTranscript } = await import('../src/lib/ai.js')
+  const lines = []
+  for (let d = 0; d < 400; d++) { lines.push(`--- day${d} ---`); for (let k = 0; k < 20; k++) lines.push(`10:0${k % 10} A: msg ${d}-${k} padding padding`) }
+  const t = fitTranscript(lines, 40_000)
+  assert.ok(t.sampled)
+  assert.ok(t.text.length < 44_000)
+  assert.match(t.text, /msg 399-19/)
+  assert.match(t.text, /msg 0-/)
+  assert.match(t.text, /lines skipped/)
+  // every excerpt starts after a date header
+  for (const part of t.text.split(/\[… \d+ lines skipped …\]\n/).slice(1)) assert.match(part, /^--- day/)
+})
+
+test('analyse: deep mode reads every part', async () => {
+  const big = { participants: ['A', 'B'], messages: [] }
+  for (let i = 0; i < 12000; i++)
+    big.messages.push({ ts: 1.7e12 + i * 600000, sender: i % 3 ? 'A' : 'B', text: `line ${i} ` + 'x'.repeat(30), type: 'text' })
+  const stats = computeStats(big)
+  const calls = mockFetch((body) =>
+    body.systemInstruction.parts[0].text.includes('analysing part') ? { summary: 'notes', key_moments: [] } : { title: 'final' })
+  const out = await analyse({ cfg: { provider: 'gemini', apiKey: 'k' }, chat: big, stats, chatType: 'Work', tone: 'honest', deep: true })
   assert.equal(out.coverage.mode, 'parts')
-  assert.ok(out.coverage.parts >= 4)
+  assert.ok(out.coverage.parts >= 3)
+  assert.equal(calls.length, out.coverage.parts + 1)
   assert.equal(out.report.title, 'final')
-  assert.ok(progress.some((p) => p.note && /retrying/.test(p.note)))
 })

@@ -223,8 +223,10 @@ export default function ReportView({ report: r, stats, title }) {
       </div>
       <p className="muted small center no-print">
         {cov?.mode === 'parts'
-          ? `Read all ${cov.total.toLocaleString()} messages in ${cov.parts} parts`
-          : `Read all ${cov?.total?.toLocaleString()} messages`}{' '}
+          ? `Deep read: all ${cov.total.toLocaleString()} messages in ${cov.parts} parts`
+          : cov?.mode === 'sampled'
+            ? `Stats from all ${cov.total.toLocaleString()} messages; the AI read recent messages in full plus excerpts from the whole history`
+            : `Read all ${cov?.total?.toLocaleString()} messages`}{' '}
         with {r._meta?.model}.{' '}
         {ver?.checked ? `${ver.checked - ver.removed}/${ver.checked} quotes verified${ver.removed ? `, ${ver.removed} unverifiable removed` : ''}. ` : ''}
         It's AI — entertaining, not gospel.

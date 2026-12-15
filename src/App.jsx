@@ -64,6 +64,7 @@ export default function App() {
   const [focus, setFocus] = useState('')
   const [report, setReport] = useState(null)
   const [progress, setProgress] = useState(null)
+  const [deep, setDeep] = useState(false)
   const abortRef = useRef(null)
 
   useEffect(() => saveSettings(settings), [settings])
@@ -109,16 +110,16 @@ export default function App() {
       let alias = null
       if (settings.anonymise) ({ chat: source, alias } = anonymise(data.chat))
       const stats = alias ? computeStats(source) : data.stats
-      const { report: raw, coverage } = await analyse({
+      const { report: raw, coverage, model } = await analyse({
         cfg,
-        chat: source, stats, chatType, tone, focus,
+        chat: source, stats, chatType, tone, focus, deep,
         signal: ctrl.signal,
         onProgress: (p) => setProgress((old) => ({ ...old, ...p, note: p.note ?? (p.label ? '' : old?.note) })),
       })
       setProgress((o) => ({ ...o, pct: 95, label: 'Fact-checking quotes against your chat…', note: '' }))
       let r = verifyReport(raw, source.messages, source.participants)
       if (alias) r = deAnonymise(r, alias)
-      r._meta = { coverage, model: cfg.model || PROVIDERS[cfg.provider].defaultModel, provider: cfg.shared ? 'free shared key' : PROVIDERS[cfg.provider].label, tone, chatType }
+      r._meta = { coverage, model: model || cfg.model || PROVIDERS[cfg.provider].defaultModel, provider: cfg.shared ? 'free shared key' : PROVIDERS[cfg.provider].label, tone, chatType }
       setReport(r)
       setTimeout(() => document.getElementById('report')?.scrollIntoView({ behavior: 'smooth' }), 80)
     } catch (e) {
@@ -202,6 +203,15 @@ export default function App() {
               <input value={focus} onChange={(e) => setFocus(e.target.value)} maxLength={200}
                 placeholder="e.g. Does she actually like me? Who's the funniest in the group?" />
             </label>
+            {stats.total > 3000 && (
+              <label className="check">
+                <input type="checkbox" checked={deep} onChange={(e) => setDeep(e.target.checked)} />
+                <span>
+                  Deep read — the AI reads every single message in parts. More detailed, but takes a few minutes
+                  {!ownKey ? ' and often hits free-mode limits (best with your own key)' : ''}. Off = quick verdict in under a minute.
+                </span>
+              </label>
+            )}
             <label className="check">
               <input type="checkbox" checked={settings.anonymise} onChange={(e) => setSettings({ ...settings, anonymise: e.target.checked })} />
               <span>Hide names from the AI (sent as "Person A/B…", restored in your report)</span>
