@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import ShareCard from './ShareCard.jsx'
 
 const COLORS = ['#ff6b9d', '#4fc3f7', '#ffd166', '#06d6a0', '#b388ff', '#ff9f43', '#90a4ae', '#f06292']
 
@@ -54,8 +55,9 @@ function Quotes({ items, color }) {
 
 export default function ReportView({ report: r, stats, title }) {
   const [copied, setCopied] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState('')
   const ref = useRef(null)
+  const storyRef = useRef(null)
   const names = stats.participants.map((p) => p.name)
   const color = (name) => COLORS[Math.max(0, names.indexOf(name)) % COLORS.length]
   const scores = Object.entries(r.who_cares_more?.scores || {}).sort((a, b) => b[1] - a[1])
@@ -72,15 +74,14 @@ export default function ReportView({ report: r, stats, title }) {
     } catch { /* clipboard blocked */ }
   }
 
-  const shareImage = async () => {
-    setBusy(true)
+  const shareImage = async (kind) => {
+    setBusy(kind)
     try {
       const { toBlob } = await import('html-to-image')
-      const blob = await toBlob(ref.current, {
-        pixelRatio: 2,
-        backgroundColor: '#0e0b16',
-        filter: (n) => !n.classList?.contains('no-print'),
-      })
+      const node = kind === 'story' ? storyRef.current : ref.current
+      const blob = await toBlob(node, kind === 'story'
+        ? { width: 1080, height: 1920, pixelRatio: 1, backgroundColor: '#0e0b16' }
+        : { pixelRatio: 2, backgroundColor: '#0e0b16', filter: (n) => !n.classList?.contains('no-print') })
       const file = new File([blob], 'chatverdict.png', { type: 'image/png' })
       if (navigator.canShare?.({ files: [file] })) {
         await navigator.share({ files: [file], title: r.title, text: 'My ChatVerdict 👀' })
@@ -92,9 +93,9 @@ export default function ReportView({ report: r, stats, title }) {
         setTimeout(() => URL.revokeObjectURL(a.href), 1000)
       }
     } catch (e) {
-      if (e.name !== 'AbortError') alert('Could not create the image on this browser. Try "Copy report" instead.')
+      if (e.name !== 'AbortError') alert('Could not create the image on this browser. Try "Copy text" instead.')
     } finally {
-      setBusy(false)
+      setBusy('')
     }
   }
 
@@ -216,7 +217,8 @@ export default function ReportView({ report: r, stats, title }) {
       </div>
 
       <div className="actions no-print">
-        <button className="primary" onClick={shareImage} disabled={busy}>{busy ? 'Creating image…' : '📸 Share as image'}</button>
+        <button className="primary" onClick={() => shareImage('story')} disabled={!!busy}>{busy === 'story' ? 'Creating…' : '📱 Share story'}</button>
+        <button className="ghost" onClick={() => shareImage('full')} disabled={!!busy}>{busy === 'full' ? 'Creating…' : '📸 Full report image'}</button>
         <button className="ghost" onClick={copy}>{copied ? '✓ Copied' : '📋 Copy text'}</button>
         <button className="ghost" onClick={download}>⬇️ .md</button>
         <button className="ghost" onClick={() => window.print()}>🖨️ PDF</button>
@@ -231,6 +233,7 @@ export default function ReportView({ report: r, stats, title }) {
         {ver?.checked ? `${ver.checked - ver.removed}/${ver.checked} quotes verified${ver.removed ? `, ${ver.removed} unverifiable removed` : ''}. ` : ''}
         It's AI — entertaining, not gospel.
       </p>
+      <ShareCard ref={storyRef} report={r} names={names} />
     </section>
   )
 }

@@ -185,3 +185,21 @@ test('normalizeReport survives junk output', async () => {
   assert.deepEqual(r.awards, [])
   assert.equal(normalizeReport(null).title, 'The Verdict')
 })
+
+test('signals, streaks, silence, heatmap', () => {
+  const text = [
+    '01/03/2024, 09:00 - A: good morning!! 😂😂',
+    '01/03/2024, 09:05 - B: hahaha love you',
+    '02/03/2024, 22:00 - A: sorry, thank you so much',
+    '03/03/2024, 23:00 - B: good night',
+    '20/03/2024, 10:00 - A: hello?? miss you',
+  ].join('\n')
+  const s = computeStats(parseAny([{ name: 'c.txt', text }]))
+  const A = s.participants.find((p) => p.name === 'A')
+  const B = s.participants.find((p) => p.name === 'B')
+  assert.deepEqual(A.signals, { laughs: 1, affection: 1, sorry: 1, thanks: 1, goodMorning: 1, goodNight: 0 })
+  assert.deepEqual(B.signals, { laughs: 1, affection: 1, sorry: 0, thanks: 0, goodMorning: 0, goodNight: 1 })
+  assert.equal(s.streak.len, 3)
+  assert.equal(s.longestGap.brokenBy, 'A')
+  assert.equal(s.heat.flat().reduce((a, b) => a + b, 0), 5)
+})

@@ -1,4 +1,40 @@
-import { formatDuration } from '../lib/stats.js'
+import { useEffect, useState } from 'react'
+import { formatDuration, SIGNALS } from '../lib/stats.js'
+
+function CountUp({ value, decimals = 0 }) {
+  const [v, setV] = useState(0)
+  useEffect(() => {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { setV(value); return }
+    let raf
+    const start = performance.now()
+    const tick = (t) => {
+      const k = Math.min(1, (t - start) / 900)
+      setV(value * (1 - Math.pow(1 - k, 3)))
+      if (k < 1) raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [value])
+  return <>{decimals ? v.toFixed(decimals) : Math.round(v).toLocaleString()}</>
+}
+
+function Heatmap({ heat }) {
+  const max = Math.max(1, ...heat.flat())
+  const order = [1, 2, 3, 4, 5, 6, 0] // Mon..Sun
+  return (
+    <div className="heat" role="img" aria-label="Messages by weekday and hour">
+      {order.map((d) => (
+        <div className="heat-row" key={d}>
+          <span className="heat-day">{DAYS[d][0]}</span>
+          {heat[d].map((c, h) => (
+            <i key={h} title={`${DAYS[d]} ${h}:00 — ${c} msgs`} style={{ opacity: c ? 0.15 + 0.85 * (c / max) : 0.06 }} />
+          ))}
+        </div>
+      ))}
+      <div className="heat-row heat-axis"><span className="heat-day" />{Array.from({ length: 24 }, (_, h) => <span key={h}>{h % 6 === 0 ? h : ''}</span>)}</div>
+    </div>
+  )
+}
 
 const COLORS = ['#ff6b9d', '#4fc3f7', '#ffd166', '#06d6a0', '#b388ff', '#ff9f43', '#90a4ae', '#f06292']
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -58,15 +94,16 @@ export default function StatsView({ stats }) {
   const people = stats.participants.slice(0, 8)
   const maxMonth = Math.max(...stats.monthly.map((m) => m.total), 1)
   const maxHour = Math.max(...stats.hourly, 1)
+  const [showAll, setShowAll] = useState(false)
   const months = stats.monthly.slice(-24)
 
   return (
     <>
       <section className="tiles fade-in">
-        <div className="tile"><b>{stats.total.toLocaleString()}</b><span>messages</span></div>
-        <div className="tile"><b>{stats.activeDays.toLocaleString()}</b><span>days talking</span></div>
-        <div className="tile"><b>{stats.sessions.toLocaleString()}</b><span>conversations</span></div>
-        <div className="tile"><b>{(stats.total / Math.max(1, stats.activeDays)).toFixed(0)}</b><span>msgs / active day</span></div>
+        <div className="tile"><b><CountUp value={stats.total} /></b><span>messages</span></div>
+        <div className="tile"><b><CountUp value={stats.activeDays} /></b><span>days talking</span></div>
+        <div className="tile"><b><CountUp value={stats.streak?.len || 0} /></b><span>day streak (best)</span></div>
+        <div className="tile"><b>{formatDuration(stats.longestGap?.ms)}</b><span>longest silence</span></div>
       </section>
 
       <section className="card fade-in">
@@ -89,7 +126,7 @@ export default function StatsView({ stats }) {
         <p className="muted small">First message after 6+ hours of silence.</p>
         <SplitBar items={people.map((p) => ({ name: p.name, value: p.initiations }))} />
 
-        <div className="metrics">
+        <div className={`metrics ${showAll ? '' : 'clipped'}`}>
           <Metric label="Typical reply time" people={people} get={(p) => p.medianReplyMs} fmt={formatDuration} hint="Median time to reply, ignoring gaps over a day" />
           <Metric label="Double texts" people={people} get={(p) => p.doubleTexts} hint="Texting again after 20+ minutes with no reply" />
           <Metric label="Words per message" people={people} get={(p) => p.avgWords} fmt={(v) => v.toFixed(1)} />
@@ -98,7 +135,11 @@ export default function StatsView({ stats }) {
           <Metric label="Last word" people={people} get={(p) => p.lastWord} hint="Sent the final message before a 6h+ silence" />
           <Metric label="Emojis" people={people} get={(p) => p.emojis} />
           <Metric label="Deleted messages" people={people} get={(p) => p.deleted} />
+          {Object.entries(SIGNALS).map(([k, sg]) => (
+            <Metric key={k} label={`${sg.emoji} ${sg.label}`} people={people} get={(p) => p.signals?.[k] || 0} hint="Messages containing this — counted in English, Manglish & Hinglish spellings" />
+          ))}
         </div>
+        <button className="ghost show-more" onClick={() => setShowAll((x) => !x)}>{showAll ? 'Show less' : 'Show all stats ↓'}</button>
 
         <div className="metrics">
           {people.map((p, i) => (
@@ -156,17 +197,22 @@ export default function StatsView({ stats }) {
         )}
 
         <h3>When you talk</h3>
-        <div className="hours">
-          {stats.hourly.map((c, h) => (
-            <div key={h} className="hour" title={`${h}:00 — ${c} messages`}>
-              <div className="hour-bar" style={{ height: `${(c / maxHour) * 100}%` }} />
-              {h % 3 === 0 && <span>{h}</span>}
-            </div>
-          ))}
-        </div>
+        {stats.heat ? <Heatmap heat={stats.heat} /> : (
+          <div className="hours">
+            {stats.hourly.map((c, h) => (
+              <div key={h} className="hour" title={`${h}:00 — ${c} messages`}>
+                <div className="hour-bar" style={{ height: `${(c / maxHour) * 100}%` }} />
+                {h % 3 === 0 && <span>{h}</span>}
+              </div>
+            ))}
+          </div>
+        )}
         <p className="muted small">
           Busiest day: {stats.busiestDay?.date} ({stats.busiestDay?.count} messages) · Favourite day:{' '}
-          {DAYS[stats.weekday.indexOf(Math.max(...stats.weekday))]} · Talked on {stats.activeDays} days
+          {DAYS[stats.weekday.indexOf(Math.max(...stats.weekday))]} · Peak hour: {stats.hourly.indexOf(Math.max(...stats.hourly))}:00
+          {stats.longestGap && stats.longestGap.ms > 864e5 && (
+            <> · Longest silence {formatDuration(stats.longestGap.ms)} ({new Date(stats.longestGap.from).toLocaleDateString()}), broken by <b>{stats.longestGap.brokenBy}</b></>
+          )}
         </p>
       </section>
     </>

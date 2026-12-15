@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { analyse, CHAT_TYPES, TONES, PROVIDERS, SHARED, sharedAvailable } from './lib/ai.js'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { analyse, ask, CHAT_TYPES, TONES, PROVIDERS, SHARED, sharedAvailable } from './lib/ai.js'
 import { computeStats } from './lib/stats.js'
 import { verifyReport } from './lib/verify.js'
 import { readChatFiles, titleFromFileName } from './lib/loadFile.js'
@@ -11,6 +11,20 @@ import ReportView from './components/ReportView.jsx'
 import Settings from './components/Settings.jsx'
 import Loader from './components/Loader.jsx'
 import { anonymise, deAnonymise } from './lib/anonymise.js'
+import AskJudge from './components/AskJudge.jsx'
+import { loadHistory, saveToHistory, removeFromHistory, historyEnabled, setHistoryEnabled } from './lib/history.js'
+
+const RANGES = { all: ['All time', Infinity], '1y': ['Last year', 365], '6m': ['6 months', 182], '3m': ['3 months', 91], '1m': ['Last month', 30] }
+
+// Keeps only messages from the last `days` days of the chat.
+function sliceChat(chat, days) {
+  if (!Number.isFinite(days)) return chat
+  const from = chat.messages[chat.messages.length - 1].ts - days * 864e5
+  const messages = chat.messages.filter((m) => m.ts >= from)
+  const counts = {}
+  for (const m of messages) counts[m.sender] = (counts[m.sender] || 0) + 1
+  return { ...chat, messages, participants: Object.keys(counts).sort((a, b) => counts[b] - counts[a]) }
+}
 
 // Parse off the main thread; fall back to the main thread on browsers without module workers.
 async function parseDirect(files) {
@@ -59,7 +73,13 @@ export default function App() {
   const [progress, setProgress] = useState(null)
   const [deep, setDeep] = useState(false)
   const [threads, setThreads] = useState(null)
+  const [range, setRange] = useState('all')
+  const [history, setHistory] = useState(loadHistory)
+  const [historyOn, setHistoryOn] = useState(historyEnabled)
+  const [viewing, setViewing] = useState(null)
+  const [ctaVisible, setCtaVisible] = useState(false)
   const abortRef = useRef(null)
+  const lastRun = useRef(null)
 
   useEffect(() => saveSettings(settings), [settings])
 
@@ -68,6 +88,8 @@ export default function App() {
     try {
       const { chat, stats } = await parseInWorker(files, setParsing)
       setData({ chat, stats })
+      setRange('all')
+      setViewing(null)
       setTitle(name || chat.title || null)
       setChatType(chat.participants.length > 2 ? 'Friend group' : 'Friend')
       window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -92,22 +114,36 @@ export default function App() {
     }
   }
 
-  const generate = async () => {
+  // The chat/stats currently in view (whole chat or a recent time range)
+  const view = useMemo(() => {
+    if (!data) return null
+    if (range === 'all') return data
+    const chat = sliceChat(data.chat, RANGES[range][1])
+    return chat.messages.length ? { chat, stats: computeStats(chat) } : data
+  }, [data, range])
+
+  const makeCfg = () => {
     const provider = settings.provider
     const own = !!settings.keys[provider] || provider === 'custom'
-    if (!own && !sharedAvailable()) { setShowSettings(true); return }
-    const cfg = own
+    if (!own && !sharedAvailable()) return null
+    return own
       ? { provider, apiKey: settings.keys[provider], model: settings.models[provider], baseUrl: settings.baseUrl }
       : { provider: 'gemini', apiKey: SHARED.apiKey, proxyUrl: SHARED.proxyUrl, model: SHARED.model, shared: true }
+  }
+
+  const generate = async () => {
+    const cfg = makeCfg()
+    if (!cfg) { setShowSettings(true); return }
     const ctrl = new AbortController()
     abortRef.current = ctrl
     setError('')
     setProgress({ pct: 5, label: 'Preparing the chat…', started: Date.now() })
     try {
-      let source = data.chat
+      let source = view.chat
       let alias = null
-      if (settings.anonymise) ({ chat: source, alias } = anonymise(data.chat))
-      const stats = alias ? computeStats(source) : data.stats
+      if (settings.anonymise) ({ chat: source, alias } = anonymise(view.chat))
+      const stats = alias ? computeStats(source) : view.stats
+      lastRun.current = { source, alias, stats }
       const { report: raw, coverage, model } = await analyse({
         cfg,
         chat: source, stats, chatType, tone, focus, deep,
@@ -117,8 +153,19 @@ export default function App() {
       setProgress((o) => ({ ...o, pct: 95, label: 'Fact-checking quotes against your chat…', note: '' }))
       let r = verifyReport(raw, source.messages, source.participants)
       if (alias) r = deAnonymise(r, alias)
-      r._meta = { coverage, model: model || cfg.model || PROVIDERS[cfg.provider].defaultModel, provider: cfg.shared ? 'free shared key' : PROVIDERS[cfg.provider].label, tone, chatType }
+      r._meta = { coverage, model: model || cfg.model || PROVIDERS[cfg.provider].defaultModel, provider: cfg.shared ? 'free shared key' : PROVIDERS[cfg.provider].label, tone, chatType, range: RANGES[range][0] }
       setReport(r)
+      if (historyOn) {
+        setHistory(saveToHistory({
+          id: Date.now(),
+          title: title || view.stats.participants.slice(0, 3).map((p) => p.name).join(' & '),
+          created: Date.now(),
+          source: data.chat.source,
+          total: view.stats.total,
+          people: view.stats.participants.slice(0, 12).map((p) => ({ name: p.name, effort: p.effort })),
+          report: r,
+        }))
+      }
       setTimeout(() => document.getElementById('report')?.scrollIntoView({ behavior: 'smooth' }), 80)
     } catch (e) {
       if (e.name !== 'AbortError') setError(e.message)
@@ -128,12 +175,29 @@ export default function App() {
     }
   }
 
-  const reset = () => {
-    abortRef.current?.abort()
-    setData(null); setReport(null); setError(''); setFocus(''); setTitle(null)
+  const onAsk = async (question, turns) => {
+    const cfg = makeCfg()
+    if (!cfg) { setShowSettings(true); throw new Error('Add an API key first.') }
+    const run = lastRun.current
+    const a = await ask({ cfg, chat: run.source, stats: run.stats, report, question, history: turns, tone })
+    return run.alias ? deAnonymise(a, run.alias) : a
   }
 
-  const stats = data?.stats
+  const reset = () => {
+    abortRef.current?.abort()
+    setData(null); setReport(null); setError(''); setFocus(''); setTitle(null); setViewing(null)
+  }
+
+  // Floating "Get the verdict" button while the form is off-screen
+  useEffect(() => {
+    const el = document.getElementById('verdict-form')
+    if (!el || !('IntersectionObserver' in window)) return
+    const io = new IntersectionObserver(([e]) => setCtaVisible(!e.isIntersecting && e.boundingClientRect.top > 0))
+    io.observe(el)
+    return () => io.disconnect()
+  }, [data, report])
+
+  const stats = view?.stats
   const ownKey = !!settings.keys[settings.provider] || settings.provider === 'custom'
   const keyReady = ownKey || sharedAvailable()
 
@@ -146,7 +210,39 @@ export default function App() {
         </button>
       </header>
 
-      {!data && (
+      {!data && viewing && (
+        <main className="content">
+          <section className="card hero-mini fade-in">
+            <div>
+              <span className="badge">Saved verdict · {new Date(viewing.created).toLocaleDateString()}</span>
+              <h1>{viewing.title}</h1>
+              <p className="muted">{viewing.total?.toLocaleString()} messages · {viewing.source}</p>
+            </div>
+            <button className="ghost" onClick={() => setViewing(null)}>← Back</button>
+          </section>
+          <ReportView report={viewing.report} stats={{ participants: viewing.people }} title={viewing.title} />
+        </main>
+      )}
+
+      {!data && !viewing && history.length > 0 && !parsing && (
+        <section className="card history fade-in">
+          <div className="history-head">
+            <h2>Your saved verdicts</h2>
+            <span className="muted small">Only on this device</span>
+          </div>
+          {history.map((h) => (
+            <div className="history-item" key={h.id}>
+              <button className="history-open" onClick={() => setViewing(h)}>
+                <b>{h.report?.title || h.title}</b>
+                <span className="muted small">{h.title} · {new Date(h.created).toLocaleDateString()}</span>
+              </button>
+              <button className="ghost icon-btn" aria-label={`Delete ${h.title}`} onClick={() => setHistory(removeFromHistory(h.id))}>🗑</button>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {!data && !viewing && (
         <Upload
           onFiles={onFiles}
           onSample={() => load([{ name: 'sample.txt', text: SAMPLE_CHAT }], 'Maya & Leo (demo)')}
@@ -168,9 +264,18 @@ export default function App() {
               </p>
             </div>
             <button className="ghost" onClick={reset}>New chat</button>
+            {data.stats.last - data.stats.first > 75 * 864e5 && (
+              <div className="seg range" role="group" aria-label="Time range">
+                {Object.entries(RANGES)
+                  .filter(([, [, d]]) => !Number.isFinite(d) || (data.stats.last - data.stats.first) / 864e5 > d * 1.2)
+                  .map(([k, [label]]) => (
+                    <button key={k} className={range === k ? 'active' : ''} onClick={() => { setRange(k); setReport(null) }}>{label}</button>
+                  ))}
+              </div>
+            )}
           </section>
 
-          <StatsView stats={stats} />
+          <StatsView stats={stats} key={range} />
 
           <section className="card fade-in" id="verdict-form">
             <h2>Get the verdict</h2>
@@ -181,7 +286,7 @@ export default function App() {
               </p>
             )}
             <p className="muted small">
-              The Judge reads the <b>whole</b> chat (long chats are read in parts), sticks to the real numbers above, and every quote is fact-checked against your messages.
+              The Judge uses exact stats from {range === 'all' ? 'the whole chat' : 'this time range'}, reads your messages, and every quote is fact-checked against the real chat.
             </p>
             <div className="field-row">
               <label>
@@ -231,10 +336,23 @@ export default function App() {
           </section>
 
           {report && <ReportView report={report} stats={stats} title={title} />}
+          {report && lastRun.current && <AskJudge key={report._meta?.model + report.title} onAsk={onAsk} isGroup={stats.isGroup} />}
         </main>
       )}
 
-      {showSettings && <Settings settings={settings} onChange={setSettings} onClose={() => setShowSettings(false)} />}
+      {data && ctaVisible && !report && !progress && (
+        <button className="primary fab" onClick={() => document.getElementById('verdict-form')?.scrollIntoView({ behavior: 'smooth' })}>
+          ⚖️ Get the verdict
+        </button>
+      )}
+
+      {showSettings && (
+        <Settings
+          settings={settings} onChange={setSettings} onClose={() => setShowSettings(false)}
+          historyOn={historyOn}
+          onHistory={(on) => { setHistoryEnabled(on); setHistoryOn(on); if (!on) setHistory([]) }}
+        />
+      )}
 
       <footer className="footer">
         Free &amp; open source · No servers, no tracking, no analytics · Chats go only to the AI provider you use ·{' '}

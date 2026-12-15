@@ -10,6 +10,16 @@ const STOP = new Set(
   `a an the and or but if then so to of in on at for with from by is are was were be been am i you he she it we they me him her us them my your his its our their this that these those there here what which who whom when where why how not no yes ok okay do does did done have has had will would can could should just like im i'm its it's dont don't u ur r ya ye yeah yea oh ah haha hahaha lol lmao omg na nah too also very really all any some more most much get got go going gonna wanna one about up out as than into over then now still even only well sure know think want see say said let lets let's ll ve re s t m d`.split(/\s+/)
 )
 
+// Behaviour signals (English + common Manglish/Hinglish spellings). Counted per message.
+export const SIGNALS = {
+  laughs: { label: 'Laughs', emoji: '😂', re: /(?:\b(?:a?ha){2,}h*\b|\b(?:he){2,}\b|\blo+l\b|\blmf?ao\b|\brofl\b|😂|🤣|😆|😹|💀)/iu },
+  affection: { label: 'Affection', emoji: '❤️', re: /(?:\blove\b|\bluv\b|\bmiss (?:you|u|ya)\b|\bmissing you\b|\bxoxo\b|❤|♥|💕|💖|💗|💘|💞|😘|🥰|😍|🫶|🤗)/iu },
+  sorry: { label: 'Apologies', emoji: '🙏', re: /(?:\bsorry\b|\bsry\b|\bsorr+y+\b|\bapologi[sz]e|\bmy bad\b|\bmaaf\b)/iu },
+  thanks: { label: 'Thank-yous', emoji: '🤝', re: /(?:\bthanks?\b|\bthank you\b|\bthx\b|\bty\b|\btysm\b|\bnandi\b|\bshukriya\b|\bdhanyavad)/iu },
+  goodMorning: { label: 'Good mornings', emoji: '🌅', re: /(?:\bgood ?mor(?:ning|nin|n)\b|\bgm\b|\bmorning+\b)/iu },
+  goodNight: { label: 'Good nights', emoji: '🌙', re: /(?:\bgood ?ni(?:ght|te)\b|\bgn\b|\bnight night\b|\bsweet dreams\b|\bsd\b)/iu },
+}
+
 const median = (arr) => {
   if (!arr.length) return null
   const s = [...arr].sort((a, b) => a - b)
@@ -31,11 +41,14 @@ export function computeStats({ messages, participants }) {
     people[p] = {
       name: p, messages: 0, words: 0, media: 0, deleted: 0, emojis: 0, questions: 0,
       lateNight: 0, initiations: 0, doubleTexts: 0, lastWord: 0, replyTimes: [],
+      signals: Object.fromEntries(Object.keys(SIGNALS).map((k) => [k, 0])),
       longest: '', emojiCount: {}, wordCount: {},
     }
   }
 
   const hourly = Array(24).fill(0)
+  const heat = Array.from({ length: 7 }, () => Array(24).fill(0)) // weekday x hour
+  let longestGap = null
   const weekday = Array(7).fill(0)
   const monthly = {} // month -> { person: count }
   const daily = {}
@@ -50,6 +63,9 @@ export function computeStats({ messages, participants }) {
 
     p.messages++
     hourly[d.getHours()]++
+    heat[d.getDay()][d.getHours()]++
+    if (prev && (!longestGap || m.ts - prev.ts > longestGap.ms))
+      longestGap = { ms: m.ts - prev.ts, from: prev.ts, to: m.ts, brokenBy: m.sender, lastBefore: prev.sender }
     weekday[d.getDay()]++
     const mk = monthKey(m.ts)
     monthly[mk] ??= {}
@@ -64,6 +80,7 @@ export function computeStats({ messages, participants }) {
       const words = m.text.split(/\s+/).filter(Boolean)
       p.words += words.length
       if (m.text.includes('?')) p.questions++
+      for (const k in SIGNALS) if (SIGNALS[k].re.test(m.text)) p.signals[k]++
       if (m.text.length > p.longest.length) p.longest = m.text
       for (const e of m.text.match(EMOJI_RE) || []) {
         p.emojis++
@@ -113,6 +130,7 @@ export function computeStats({ messages, participants }) {
       longest: p.longest.slice(0, 400),
       topEmojis: top(p.emojiCount, 5),
       topWords: top(p.wordCount, 8),
+      signals: p.signals,
     }
   })
 
@@ -137,7 +155,22 @@ export function computeStats({ messages, participants }) {
   for (const name of participants)
     for (const [e, c] of Object.entries(people[name].emojiCount)) allEmoji[e] = (allEmoji[e] || 0) + c
 
+  // Streaks of consecutive days with at least one message
+  const days = Object.keys(daily).sort()
+  let best = { len: 0 }
+  let run = 0
+  let runStart = null
+  for (let i = 0; i < days.length; i++) {
+    const contiguous = i > 0 && (Date.parse(days[i]) - Date.parse(days[i - 1])) <= 26 * 3600e3
+    run = contiguous ? run + 1 : 1
+    if (run === 1) runStart = days[i]
+    if (run > best.len) best = { len: run, from: runStart, to: days[i] }
+  }
+
   return {
+    heat,
+    longestGap,
+    streak: best,
     periods: computePeriods(messages, participants),
     total,
     participants: list,

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { PROVIDERS, listModels, sharedAvailable } from '../lib/ai.js'
 
-export default function Settings({ settings, onChange, onClose }) {
+export default function Settings({ settings, onChange, onClose, historyOn, onHistory }) {
   const [models, setModels] = useState([])
   const [loadingModels, setLoadingModels] = useState(false)
   const [msg, setMsg] = useState('')
@@ -100,6 +100,11 @@ export default function Settings({ settings, onChange, onClose }) {
         <label className="check">
           <input type="checkbox" checked={settings.remember} onChange={(e) => set({ remember: e.target.checked })} />
           Remember my key on this device (stored in this browser's local storage)
+        </label>
+
+        <label className="check">
+          <input type="checkbox" checked={!!historyOn} onChange={(e) => onHistory?.(e.target.checked)} />
+          Save my verdicts on this device so I can open them later (unticking deletes them)
         </label>
 
         <div className="note small">
