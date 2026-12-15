@@ -64,6 +64,63 @@ function VibeChart({ vibe }) {
   )
 }
 
+const fmtDay = (ts) => new Date(ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+
+function Moments({ mo, colorOf }) {
+  if (!mo) return null
+  const items = [
+    mo.first && { icon: '👋', label: 'Where it all started', m: mo.first },
+    ...(mo.firstLove || []).map((m) => ({ icon: '❤️', label: `${m.sender}'s first "love/miss you"`, m })),
+    mo.breaker && { icon: '🔕', label: `Broke a ${formatDuration(mo.breaker.gapMs)} silence`, m: mo.breaker },
+    mo.longest && { icon: '📜', label: `Longest message (${mo.longest.words} words)`, m: mo.longest },
+  ].filter(Boolean)
+  if (!items.length) return null
+  return (
+    <div className="moments">
+      {items.map((it, i) => (
+        <div className="moment" key={i}>
+          <div className="moment-head"><span>{it.icon} {it.label}</span><span className="muted small">{fmtDay(it.m.ts)}</span></div>
+          <div className="moment-text"><b style={{ color: colorOf(it.m.sender) }}>{it.m.sender}:</b> {it.m.text}</div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function ThenNow({ tn, colorOf, precision }) {
+  if (!tn) return null
+  // each row: [label, then value, now value, display fn, person]
+  const rows = [['Messages / day', tn.then.perDay, tn.now.perDay, (v) => v.toFixed(1)]]
+  for (const p of tn.then.people.slice(0, 4)) {
+    const n = tn.now.people.find((x) => x.name === p.name) || {}
+    if (!p.messages && !n.messages) continue
+    const first = p.name.split(' ')[0]
+    rows.push(
+      [`${first} texts first`, p.startedShare, n.startedShare || 0, (v) => `${Math.round(v * 100)}%`, p.name],
+      [`${first} replies in`, p.medianReplyMs, n.medianReplyMs, (v) => formatReply(v, precision), p.name],
+      [`${first}'s good nights`, p.goodNights, n.goodNights || 0, (v) => String(v), p.name],
+    )
+  }
+  const arrow = (a, b, fmt) => {
+    if (a == null || b == null || fmt(a) === fmt(b)) return ''
+    return b > a ? ' ▲' : ' ▼'
+  }
+  return (
+    <table className="thennow">
+      <thead><tr><th /><th>First month</th><th>Last month</th></tr></thead>
+      <tbody>
+        {rows.map(([label, a, b, fmt, who], i) => (
+          <tr key={i}>
+            <td style={who ? { color: colorOf(who) } : null}>{label}</td>
+            <td>{a == null ? '—' : fmt(a)}</td>
+            <td>{b == null ? '—' : fmt(b)}<span className="tn-arrow">{arrow(a, b, fmt)}</span></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
 function Heatmap({ heat }) {
   const max = Math.max(1, ...heat.flat())
   const order = [1, 2, 3, 4, 5, 6, 0] // Mon..Sun
@@ -142,6 +199,7 @@ export default function StatsView({ stats }) {
   const maxHour = Math.max(...stats.hourly, 1)
   const [showAll, setShowAll] = useState(false)
   const awards = statAwards(stats)
+  const colorOf = (n) => COLORS[Math.max(0, stats.participants.findIndex((p) => p.name === n)) % COLORS.length]
   const months = stats.monthly.slice(-24)
 
   return (
@@ -202,6 +260,35 @@ export default function StatsView({ stats }) {
           ))}
         </div>
       </section>
+
+      {(stats.moments?.first || stats.catchphrases?.length > 0) && (
+        <section className="card fade-in">
+          <h2>📸 Moments</h2>
+          <p className="muted small">Real messages, pulled straight from your chat.</p>
+          <Moments mo={stats.moments} colorOf={colorOf} />
+          {stats.catchphrases?.length > 0 && (
+            <>
+              <h3>Catchphrases</h3>
+              <div className="catch">
+                {stats.catchphrases.slice(0, 6).map((c) => (
+                  <div key={c.name} className="catch-row">
+                    <b style={{ color: colorOf(c.name) }}>{c.name.split(' ')[0]}</b>
+                    <div className="chips">{c.phrases.map(([k, n]) => <span key={k} className="chip">“{k}” <span className="muted">×{n}</span></span>)}</div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
+      {stats.thenNow && (
+        <section className="card fade-in">
+          <h2>⏳ Then vs now</h2>
+          <p className="muted small">Your first 30 days vs your last 30 days.</p>
+          <ThenNow tn={stats.thenNow} colorOf={colorOf} precision={stats.precision} />
+        </section>
+      )}
 
       {awards.length > 0 && (
         <section className="card fade-in">

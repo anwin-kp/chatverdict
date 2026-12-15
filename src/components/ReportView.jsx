@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import ShareCard from './ShareCard.jsx'
 import Confetti from './Confetti.jsx'
+import { rate } from '../lib/feedback.js'
 
 const COLORS = ['#ff6b9d', '#4fc3f7', '#ffd166', '#06d6a0', '#b388ff', '#ff9f43', '#90a4ae', '#f06292']
 const SITE = 'anwin-kp.github.io/chatverdict'
@@ -42,6 +43,7 @@ function toMarkdown(r, title) {
     if (r.special.advice) L.push('', `💡 ${r.special.advice}`)
     L.push('')
   }
+  if (r.then_vs_now) L.push('## Then vs now', r.then_vs_now, '')
   if (r.what_changed?.length) {
     L.push('## What changed')
     for (const c of r.what_changed) L.push(`- **${c.era ? `${c.era} (${c.period})` : c.period}** — ${c.summary}`)
@@ -49,6 +51,9 @@ function toMarkdown(r, title) {
   }
   for (const p of r.people || []) {
     L.push(`## ${p.name} — ${p.archetype || ''}`, p.one_liner ? `> ${p.one_liner}` : '', p.texting_style ? `_Texting style: ${p.texting_style}_` : '', p.verdict || '')
+    if (p.charge) L.push(`⚖️ Charged with: ${p.charge}${p.charge_receipt ? ` (🧾 ${p.charge_receipt})` : ''}`)
+    if (p.defence) L.push(`🛡️ Defence: ${p.defence}`)
+    if (p.sentence) L.push(`🔨 Sentence: ${p.sentence}`)
     if (p.green_flags?.length) L.push(`🟢 ${p.green_flags.join(' · ')}`)
     if (p.red_flags?.length) L.push(`🚩 ${p.red_flags.join(' · ')}`)
     L.push('')
@@ -103,14 +108,28 @@ function Gauge({ score, size = 96 }) {
   )
 }
 
-function Section({ icon, title, children, className = '' }) {
+function Rate({ id, meta }) {
+  const [v, setV] = useState(null)
+  if (!id || !meta) return null
+  const click = (val) => { const next = v === val ? null : val; rate(id, next, meta, v); setV(next) }
+  return (
+    <span className="rate no-print" role="group" aria-label="Rate this section">
+      <button className={v === 'up' ? 'on' : ''} aria-pressed={v === 'up'} aria-label="This was good" onClick={() => click('up')}>👍</button>
+      <button className={v === 'down' ? 'on' : ''} aria-pressed={v === 'down'} aria-label="This missed" onClick={() => click('down')}>👎</button>
+    </span>
+  )
+}
+
+function Section({ icon, title, children, className = '', rateId, meta }) {
   return (
     <div className={`card rsec ${className}`}>
-      {title && <h2 className="rsec-title"><span className="rsec-icon">{icon}</span>{title}</h2>}
+      {title && <h2 className="rsec-title"><span className="rsec-icon">{icon}</span><span className="rsec-text">{title}</span><Rate id={rateId} meta={meta} /></h2>}
       {children}
     </div>
   )
 }
+
+const Receipt = ({ children }) => (children ? <div className="receipt">🧾 {children}</div> : null)
 
 function Meter({ score, color }) {
   return (
@@ -118,11 +137,11 @@ function Meter({ score, color }) {
   )
 }
 
-function Special({ sp, color }) {
+function Special({ sp, color, rm }) {
   if (!sp?.items?.length) return null
   const signal = (l) => (/green/i.test(l) ? 'green' : /red/i.test(l) ? 'red' : /mixed/i.test(l) ? 'mixed' : '')
   return (
-    <Section icon="🔎" title={sp.title} className="pop-in special">
+    <Section icon="🔎" title={sp.title} className="pop-in special" rateId="special" meta={rm}>
       <div className="sp-items">
         {sp.items.map((i, k) => (
           <div key={k} className={`sp-item ${signal(i.label)}`}>
@@ -142,8 +161,9 @@ function Special({ sp, color }) {
 }
 
 // The report content. Rendered on screen and again, off-screen, as a high-res poster.
-function ReportBody({ r, color, statEffort, meta }) {
+function ReportBody({ r, color, statEffort, meta, rateable }) {
   const chatType = r._meta?.chatType
+  const rm = rateable ? { chatType, tone: r._meta?.tone } : null
   const scores = Object.entries(r.who_cares_more?.scores || {}).sort((a, b) => b[1] - a[1])
   const total = scores.reduce((s, [, v]) => s + (Number(v) || 0), 0) || 1
   return (
@@ -166,14 +186,14 @@ function ReportBody({ r, color, statEffort, meta }) {
       </div>
 
       {r.answer && (
-        <Section icon="🎯" title="You asked" className="pop-in answer">
+        <Section icon="🎯" title="You asked" className="pop-in answer" rateId="answer" meta={rm}>
           {r._meta?.focus && <div className="asked">“{r._meta.focus}”</div>}
           <p className="body big-answer">{r.answer}</p>
         </Section>
       )}
 
       {r.who_cares_more && (
-        <Section icon="💘" title={WHO_TITLE[chatType] || 'Who cares more?'} className="pop-in">
+        <Section icon="💘" title={WHO_TITLE[chatType] || 'Who cares more?'} className="pop-in" rateId="who" meta={rm}>
           <div className="winner-row">
             <div className="winner-avatar" style={{ background: color(r.who_cares_more.winner) }}>{initial(r.who_cares_more.winner)}</div>
             <div className="winner" style={{ color: color(r.who_cares_more.winner) }}>{r.who_cares_more.winner}</div>
@@ -203,7 +223,7 @@ function ReportBody({ r, color, statEffort, meta }) {
       )}
 
       {r.insights?.length > 0 && (
-        <Section icon="👀" title="Stuff you probably missed" className="pop-in">
+        <Section icon="👀" title="Stuff you probably missed" className="pop-in" rateId="insights" meta={rm}>
           <div className="insights">
             {r.insights.map((x, i) => (
               <div className="insight" key={i}><span className="ins-emoji">{x.emoji}</span><span>{x.text}</span></div>
@@ -212,10 +232,16 @@ function ReportBody({ r, color, statEffort, meta }) {
         </Section>
       )}
 
-      <Special sp={r.special} color={color} />
+      <Special sp={r.special} color={color} rm={rm} />
+
+      {r.then_vs_now && (
+        <Section icon="⏳" title="Then vs now" className="pop-in" rateId="then_now" meta={rm}>
+          <p className="body">{r.then_vs_now}</p>
+        </Section>
+      )}
 
       {r.what_changed?.length > 0 && (
-        <Section icon="📈" title="The eras" className="pop-in">
+        <Section icon="📈" title="The eras" className="pop-in" rateId="eras" meta={rm}>
           <ol className="timeline">
             {r.what_changed.map((c, i) => (
               <li key={i}>
@@ -238,9 +264,16 @@ function ReportBody({ r, color, statEffort, meta }) {
                 <div className="archetype" style={{ color: color(p.name) }}>{p.archetype}</div>
               </div>
             </div>
-            {p.one_liner && <div className="one-liner">“{p.one_liner}”</div>}
+            {p.one_liner && <div className="one-liner">“{p.one_liner}”{p.one_liner_receipt && <Receipt>{p.one_liner_receipt}</Receipt>}</div>}
             {p.texting_style && <div className="style-chip">💬 {p.texting_style}</div>}
             <p className="body">{p.verdict}</p>
+            {(p.charge || p.defence || p.sentence) && (
+              <div className="trial">
+                {p.charge && <div className="trial-row charge"><span>⚖️ Charged with</span><b>{p.charge}</b><Receipt>{p.charge_receipt}</Receipt></div>}
+                {p.defence && <div className="trial-row defence"><span>🛡️ The defence</span><div>{p.defence}</div></div>}
+                {p.sentence && <div className="trial-row sentence"><span>🔨 Sentence</span><div>{p.sentence}</div></div>}
+              </div>
+            )}
             {(p.green_flags?.length > 0 || p.red_flags?.length > 0) && (
               <div className="flag-cols">
                 {p.green_flags?.length > 0 && (
@@ -257,12 +290,12 @@ function ReportBody({ r, color, statEffort, meta }) {
       </div>
 
       {r.most_likely_to?.length > 0 && (
-        <Section icon="🔮" title="Most likely to…" className="pop-in">
+        <Section icon="🔮" title="Most likely to…" className="pop-in" rateId="most_likely" meta={rm}>
           <div className="mlt">
             {r.most_likely_to.map((m, i) => (
               <div className="mlt-item" key={i}>
                 <div className="avatar sm" style={{ background: color(m.name) }}>{initial(m.name)}</div>
-                <div><b style={{ color: color(m.name) }}>{m.name}</b><div>{m.thing}</div></div>
+                <div><b style={{ color: color(m.name) }}>{m.name}</b><div>{m.thing}</div><Receipt>{m.receipt}</Receipt></div>
               </div>
             ))}
           </div>
@@ -270,7 +303,7 @@ function ReportBody({ r, color, statEffort, meta }) {
       )}
 
       {r.awards?.length > 0 && (
-        <Section icon="🏆" title="Awards" className="pop-in">
+        <Section icon="🏆" title="Awards" className="pop-in" rateId="awards" meta={rm}>
           <div className="awards">
             {r.awards.map((a, i) => (
               <div className="award" key={i}>
@@ -404,7 +437,11 @@ export default function ReportView({ report: r, stats, title }) {
 
       <Confetti />
       <div className="report-inner">
-        <ReportBody r={r} color={color} statEffort={statEffort} meta={meta} />
+        <ReportBody r={r} color={color} statEffort={statEffort} meta={meta} rateable />
+      </div>
+      <div className="rate-people no-print">
+        <span className="muted small">How were the people cards, charges & one-liners?</span>
+        <Rate id="people" meta={{ chatType: r._meta?.chatType, tone: r._meta?.tone }} />
       </div>
 
       <div className="share-panel card no-print">

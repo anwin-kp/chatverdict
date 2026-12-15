@@ -428,3 +428,31 @@ mark.q { background: #3a2a4f; color: #ffe1ee; border-radius: 4px; padding: 0 3px
   .insight, .sp-item, .mlt-item { break-inside: avoid; }
 }
 .story > * { flex-shrink: 0; }
+
+/* ---------- v6: moments, then/now, courtroom, receipts, ratings ---------- */
+.moments { display: flex; flex-direction: column; gap: 8px; }
+.moment { background: var(--card2); border-radius: 12px; padding: 10px 12px; }
+.moment-head { display: flex; justify-content: space-between; gap: 8px; font-size: .8rem; color: var(--yellow); font-weight: 700; }
+.moment-text { margin-top: 4px; font-size: .95rem; word-break: break-word; }
+.catch { display: flex; flex-direction: column; gap: 6px; }
+.catch-row { display: flex; gap: 10px; align-items: baseline; }
+.catch-row .chips { margin: 0; }
+.thennow { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.thennow th { text-align: right; color: var(--muted); font-weight: 600; font-size: .75rem; padding: 4px 6px; }
+.thennow td { padding: 7px 6px; border-top: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
+.thennow td:first-child { text-align: left; font-weight: 600; }
+.tn-arrow { color: var(--muted); font-size: .75rem; }
+.rsec-title .rsec-text { flex: 1; }
+.rate { display: inline-flex; gap: 4px; margin-left: auto; }
+.rate button { padding: 4px 8px; font-size: .85rem; background: transparent; border-color: var(--line); opacity: .55; }
+.rate button.on { opacity: 1; background: var(--card2); border-color: var(--pink); }
+.rate-people { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; }
+.receipt { font-size: .78rem; color: var(--muted); margin-top: 3px; font-style: normal; }
+.trial { margin: 10px 0 4px; border: 1px dashed #4a3d66; border-radius: 12px; padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; }
+.trial-row > span { display: block; font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; color: var(--yellow); font-weight: 700; }
+.trial-row.charge b { font-size: 1.02rem; }
+.ratings { background: var(--card2); border-radius: 12px; padding: 10px 12px; margin-top: 8px; }
+.rating-row { display: flex; justify-content: space-between; font-size: .85rem; padding: 3px 0; }
+.poster .rate, .poster .rate-people { display: none !important; }
+.poster .trial-row > span { font-size: 15px; } .poster .trial-row.charge b { font-size: 24px; } .poster .receipt { font-size: 17px; }
+@media print { .rate, .rate-people { display: none !important; } .trial { border-color: #cbbfe0; } .moment { background: #f4f0fa; } }

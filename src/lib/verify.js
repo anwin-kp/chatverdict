@@ -120,7 +120,7 @@ export function normalizeReport(r) {
       advice: str(r.special.advice, 400),
     } : null,
     most_likely_to: arr(r.most_likely_to).filter((x) => x && typeof x === 'object' && x.thing)
-      .map((x) => ({ name: str(x.name, 80), thing: str(x.thing, 200).replace(/^most likely to\s*/i, '') })).slice(0, 6),
+      .map((x) => ({ name: str(x.name, 80), thing: str(x.thing, 200).replace(/^most likely to\s*/i, ''), receipt: str(x.receipt, 120) })).slice(0, 6),
     vibe: str(r.vibe, 400),
     who_cares_more: w && {
       winner: str(w.winner, 80),
@@ -134,7 +134,9 @@ export function normalizeReport(r) {
     people: arr(r.people).filter((p) => p && typeof p === 'object' && p.name)
       .map((p) => ({ name: str(p.name, 80), archetype: str(p.archetype, 60), verdict: str(p.verdict, 1200),
         green_flags: strs(p.green_flags), red_flags: strs(p.red_flags), evidence: ev(p.evidence),
-        texting_style: str(p.texting_style, 80), one_liner: str(p.one_liner, 200) })).slice(0, 12),
+        texting_style: str(p.texting_style, 80), one_liner: str(p.one_liner, 200), one_liner_receipt: str(p.one_liner_receipt, 120),
+        charge: str(p.charge, 120), charge_receipt: str(p.charge_receipt, 120), defence: str(p.defence, 300), sentence: str(p.sentence, 200) })).slice(0, 12),
+    then_vs_now: str(r.then_vs_now, 800),
     compatibility: r.compatibility && typeof r.compatibility === 'object' && Number.isFinite(Number(r.compatibility.score))
       ? { score: Math.max(0, Math.min(100, Math.round(Number(r.compatibility.score)))), label: str(r.compatibility.label, 40), reason: str(r.compatibility.reason, 400) }
       : null,

@@ -295,3 +295,40 @@ test('minute-precision exports: same-minute replies are "< 1m", not 0, and still
   assert.equal(ios.precision, 1000)
   assert.equal(computeStats(ios).participants.find((p) => p.name === 'B').medianReplyMs, 12000)
 })
+
+test('moments, catchphrases, then-vs-now, perspective and courtroom reach the prompt', async () => {
+  const { normalizeReport } = await import('../src/lib/verify.js')
+  const lines = []
+  const day = (d) => { const x = new Date(2024, 0, 1 + d); return `${String(x.getDate()).padStart(2, '0')}/${String(x.getMonth() + 1).padStart(2, '0')}/${x.getFullYear()}` }
+  for (let d = 0; d < 200; d++) {
+    if (d > 60 && d < 100) continue // a 40-day silence
+    lines.push(`${day(d)}, 21:00 - Anu: ${d === 0 ? 'hey stranger' : d < 30 ? 'good night ❤️ see you tomorrow' : 'ok see you tomorrow'}`)
+    lines.push(`${day(d)}, 21:05 - Rahul: ${d === 100 ? 'so we are just not talking now?' : 'haha see you tomorrow'}`)
+  }
+  const chat = parseAny([{ name: 'c.txt', text: lines.join('\n') }])
+  const s = computeStats(chat)
+  assert.equal(s.moments.first.text, 'hey stranger')
+  assert.equal(s.moments.firstLove[0].sender, 'Anu')
+  assert.equal(s.moments.breaker.text, 'ok see you tomorrow') // Anu sends first that day
+  assert.ok(s.catchphrases.find((c) => c.name === 'Rahul').phrases.some(([k]) => k === 'haha see you tomorrow'))
+  const then = s.thenNow.then.people.find((p) => p.name === 'Anu')
+  const now = s.thenNow.now.people.find((p) => p.name === 'Anu')
+  assert.ok(then.goodNights > 20 && now.goodNights === 0)
+
+  const calls = mockFetch(() => ({ title: 't' }))
+  await analyse({ cfg: { provider: 'gemini', apiKey: 'k' }, chat, stats: s, chatType: 'Friend', tone: 'honest', me: 'Anu' })
+  const sys = calls[0].body.systemInstruction.parts[0].text
+  const user = calls[0].body.contents[0].parts[0].text
+  assert.match(sys, /the person reading this is "Anu"/)
+  assert.match(sys, /Receipts rule/)
+  assert.match(sys, /"charge"/)
+  assert.match(sys, /then_vs_now/)
+  assert.match(user, /First message ever — Anu/)
+  assert.match(user, /Then vs now/)
+  assert.match(user, /Catchphrases/)
+
+  const r = normalizeReport({ people: [{ name: 'Anu', charge: 'Ghosting', charge_receipt: '40 days', defence: 'came back', sentence: 'reply daily' }], most_likely_to: [{ name: 'Anu', thing: 'x', receipt: 'y' }], then_vs_now: 'less' })
+  assert.equal(r.people[0].charge, 'Ghosting')
+  assert.equal(r.most_likely_to[0].receipt, 'y')
+  assert.equal(r.then_vs_now, 'less')
+})

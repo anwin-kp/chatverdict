@@ -12,12 +12,18 @@ const STOP = new Set(
 
 // Behaviour signals (English + common Manglish/Hinglish spellings). Counted per message.
 export const SIGNALS = {
-  laughs: { label: 'Laughs', emoji: '😂', re: /(?:\b(?:a?ha){2,}h*\b|\b(?:he){2,}\b|\blo+l\b|\blmf?ao\b|\brofl\b|😂|🤣|😆|😹|💀)/iu },
-  affection: { label: 'Affection', emoji: '❤️', re: /(?:\blove\b|\bluv\b|\bmiss (?:you|u|ya)\b|\bmissing you\b|\bxoxo\b|❤|♥|💕|💖|💗|💘|💞|😘|🥰|😍|🫶|🤗)/iu },
-  sorry: { label: 'Apologies', emoji: '🙏', re: /(?:\bsorry\b|\bsry\b|\bsorr+y+\b|\bapologi[sz]e|\bmy bad\b|\bmaaf\b)/iu },
-  thanks: { label: 'Thank-yous', emoji: '🤝', re: /(?:\bthanks?\b|\bthank you\b|\bthx\b|\bty\b|\btysm\b|\bnandi\b|\bshukriya\b|\bdhanyavad)/iu },
-  goodMorning: { label: 'Good mornings', emoji: '🌅', re: /(?:\bgood ?mor(?:ning|nin|n)\b|\bgm\b|\bmorning+\b)/iu },
-  goodNight: { label: 'Good nights', emoji: '🌙', re: /(?:\bgood ?ni(?:ght|te)\b|\bgn\b|\bnight night\b|\bsweet dreams\b|\bsd\b)/iu },
+  laughs: { label: 'Laughs', emoji: '😂', hint: ['haha', 'hehe', 'aha', 'lol', 'lmao', 'lmfao', 'rofl', '😂', '🤣', '😆', '😹', '💀', 'hah'], re: /(?:\b(?:a?ha){2,}h*\b|\b(?:he){2,}\b|\blo+l\b|\blmf?ao\b|\brofl\b|😂|🤣|😆|😹|💀)/iu },
+  affection: { label: 'Affection', emoji: '❤️', hint: ['love', 'luv', 'miss', 'xoxo', '❤', '♥', '💕', '💖', '💗', '💘', '💞', '😘', '🥰', '😍', '🫶', '🤗'], re: /(?:\blove\b|\bluv\b|\bmiss (?:you|u|ya)\b|\bmissing you\b|\bxoxo\b|❤|♥|💕|💖|💗|💘|💞|😘|🥰|😍|🫶|🤗)/iu },
+  sorry: { label: 'Apologies', emoji: '🙏', hint: ['sor', 'sry', 'apolog', 'my bad', 'maaf'], re: /(?:\bsorry\b|\bsry\b|\bsorr+y+\b|\bapologi[sz]e|\bmy bad\b|\bmaaf\b)/iu },
+  thanks: { label: 'Thank-yous', emoji: '🤝', hint: ['thank', 'thx', 'ty', 'nandi', 'shukriya', 'dhanyavad'], re: /(?:\bthanks?\b|\bthank you\b|\bthx\b|\bty\b|\btysm\b|\bnandi\b|\bshukriya\b|\bdhanyavad)/iu },
+  goodMorning: { label: 'Good mornings', emoji: '🌅', hint: ['mor', 'gm'], re: /(?:\bgood ?mor(?:ning|nin|n)\b|\bgm\b|\bmorning+\b)/iu },
+  goodNight: { label: 'Good nights', emoji: '🌙', hint: ['nig', 'nit', 'gn', 'sweet dreams', 'sd'], re: /(?:\bgood ?ni(?:ght|te)\b|\bgn\b|\bnight night\b|\bsweet dreams\b|\bsd\b)/iu },
+}
+
+// Fast check: run a signal's regex only if one of its cheap substrings is present.
+export function hasSignal(k, lower, text) {
+  const sg = SIGNALS[k]
+  return sg.hint.some((h) => lower.includes(h)) && sg.re.test(text)
 }
 
 const median = (arr) => {
@@ -86,8 +92,9 @@ export function computeStats({ messages, participants, precision = 1000 }) {
       const words = m.text.split(/\s+/).filter(Boolean)
       p.words += words.length
       if (m.text.includes('?')) p.questions++
+      const lower = m.text.toLowerCase()
       for (const k in SIGNALS) {
-        if (SIGNALS[k].re.test(m.text)) {
+        if (hasSignal(k, lower, m.text)) {
           p.signals[k]++
           if (k === 'laughs' || k === 'affection') { warm[mk] ??= { laughs: 0, affection: 0 }; warm[mk][k]++ }
         }
@@ -183,6 +190,9 @@ export function computeStats({ messages, participants, precision = 1000 }) {
   }
 
   return {
+    moments: computeMoments(messages, participants, longestGap, busiest ? { date: busiest[0], count: busiest[1] } : null),
+    thenNow: computeThenNow(messages, participants, precision),
+    catchphrases: computeCatchphrases(messages, participants),
     heat,
     longestGap,
     streak: best,
@@ -311,4 +321,116 @@ export function statAwards(stats) {
   for (let i = 0; picked.length < 8 && lists.some((l) => l[i]); i++)
     for (const l of lists) if (l[i] && picked.length < 8) picked.push(l[i])
   return picked
+}
+
+const clipText = (t, n = 220) => (t.length > n ? t.slice(0, n - 1) + '…' : t)
+const AFFECTION_FIRST = /(?:\blove (?:you|u|ya)\b|\bluv (?:you|u)\b|\bmiss (?:you|u|ya)\b|\bily\b|❤|😘|🥰)/iu
+
+// Specific, real moments for the report (and for the AI to call back to).
+export function computeMoments(messages, participants, longestGap, busiest) {
+  const texts = messages.filter((m) => m.type === 'text' && m.text)
+  const m0 = texts[0]
+  const firstLove = {}
+  for (const m of texts) {
+    if (!firstLove[m.sender] && AFFECTION_FIRST.test(m.text)) firstLove[m.sender] = { ts: m.ts, sender: m.sender, text: clipText(m.text) }
+    if (Object.keys(firstLove).length === participants.length) break
+  }
+  let longest = null
+  for (const m of texts) if (!longest || m.text.length > longest.text.length) longest = m
+  let breaker = null
+  if (longestGap && longestGap.ms > 2 * 864e5) {
+    const m = messages.find((x) => x.ts === longestGap.to && x.sender === longestGap.brokenBy)
+    if (m) breaker = { ts: m.ts, sender: m.sender, text: m.type === 'text' ? clipText(m.text) : '[media]', gapMs: longestGap.ms }
+  }
+  let busiestDay = null
+  if (busiest) {
+    const day = texts.filter((m) => localDate(m.ts) === busiest.date)
+    // a few messages from the middle of the busiest day, as a taste of what happened
+    const mid = Math.max(0, Math.floor(day.length / 2) - 2)
+    busiestDay = { date: busiest.date, count: busiest.count, sample: day.slice(mid, mid + 4).map((m) => ({ sender: m.sender, text: clipText(m.text, 120) })) }
+  }
+  return {
+    first: m0 ? { ts: m0.ts, sender: m0.sender, text: clipText(m0.text) } : null,
+    firstLove: Object.values(firstLove).sort((a, b) => a.ts - b.ts),
+    breaker,
+    longest: longest && longest.text.length > 120 ? { ts: longest.ts, sender: longest.sender, text: clipText(longest.text, 300), words: longest.text.split(/\s+/).length } : null,
+    busiestDay,
+  }
+}
+
+// Most repeated 2-4 word phrases per person (their "catchphrases").
+export function computeCatchphrases(messages, participants) {
+  const counts = Object.fromEntries(participants.map((p) => [p, {}]))
+  // very long chats: an even sample of ~30k messages finds the same favourites much faster
+  const step = Math.max(1, Math.floor(messages.length / 30000))
+  for (let idx = 0; idx < messages.length; idx += step) {
+    const m = messages[idx]
+    if (m.type !== 'text' || !m.text || !counts[m.sender]) continue
+    const w = m.text.toLowerCase().replace(/[^\p{L}\p{N}\p{Extended_Pictographic}' ]+/gu, ' ').split(/\s+/).filter(Boolean)
+    const seen = new Set()
+    for (let n = 2; n <= 4; n++) {
+      for (let i = 0; i + n <= w.length; i++) {
+        const g = w.slice(i, i + n)
+        if (g.every((x) => STOP.has(x)) || g.some((x) => x.length > 20)) continue
+        const k = g.join(' ')
+        if (seen.has(k)) continue
+        seen.add(k)
+        counts[m.sender][k] = (counts[m.sender][k] || 0) + 1
+      }
+    }
+  }
+  // pairs of consecutive words, used to skip overlapping phrases ("sorry i was" / "i was busy")
+  const pairs = (k) => { const w = k.split(' '); return w.slice(1).map((x, i) => w[i] + ' ' + x) }
+  return participants.map((p) => {
+    const sorted = Object.entries(counts[p]).filter(([, c]) => c >= 3)
+      .sort((a, b) => b[1] - a[1] || b[0].split(' ').length - a[0].split(' ').length)
+      .map(([k, c]) => [k, c * step])
+    const picked = []
+    for (const [k, c] of sorted) {
+      if (picked.length >= 3) break
+      if (picked.some(([k2]) => pairs(k).some((x) => pairs(k2).includes(x)))) continue
+      picked.push([k, c])
+    }
+    return { name: p, phrases: picked }
+  }).filter((x) => x.phrases.length)
+}
+
+// First 30 days vs last 30 days, when the chat is long enough to compare.
+export function computeThenNow(messages, participants, precision = 1000) {
+  const first = messages[0].ts
+  const last = messages[messages.length - 1].ts
+  if (last - first < 120 * 864e5) return null
+  const win = 30 * 864e5
+  const slice = (from, to) => {
+    const ms = messages.filter((m) => m.ts >= from && m.ts < to)
+    if (ms.length < 20) return null
+    const ppl = Object.fromEntries(participants.map((p) => [p, { messages: 0, initiations: 0, replies: [], gn: 0, laughs: 0, love: 0 }]))
+    let sessions = 0
+    ms.forEach((m, i) => {
+      const p = ppl[m.sender]
+      if (!p) return
+      const prev = ms[i - 1]
+      p.messages++
+      if (!prev || m.ts - prev.ts > SESSION_GAP) { p.initiations++; sessions++ }
+      else if (prev.sender !== m.sender && m.ts - prev.ts <= MAX_REPLY) p.replies.push(replyGap(m.ts - prev.ts, precision))
+      if (m.type === 'text') {
+        const lower = m.text.toLowerCase()
+        if (hasSignal('goodNight', lower, m.text)) p.gn++
+        if (hasSignal('laughs', lower, m.text)) p.laughs++
+        if (hasSignal('affection', lower, m.text)) p.love++
+      }
+    })
+    const days = Math.max(1, (Math.min(to, last + 1) - from) / 864e5)
+    return {
+      from, to: Math.min(to, last), total: ms.length, perDay: ms.length / days,
+      people: participants.map((n) => ({
+        name: n, messages: ppl[n].messages, share: ppl[n].messages / ms.length,
+        startedShare: sessions ? ppl[n].initiations / sessions : 0,
+        medianReplyMs: median(ppl[n].replies), goodNights: ppl[n].gn, laughs: ppl[n].laughs, affection: ppl[n].love,
+      })),
+    }
+  }
+  const then = slice(first, first + win)
+  const now = slice(last - win, last + 1)
+  return then && now ? { then, now } : null
 }

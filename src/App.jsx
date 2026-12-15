@@ -74,6 +74,7 @@ export default function App() {
   const [report, setReport] = useState(null)
   const [progress, setProgress] = useState(null)
   const [deep, setDeep] = useState(false)
+  const [me, setMe] = useState('')
   const [threads, setThreads] = useState(null)
   const [range, setRange] = useState('all')
   const [history, setHistory] = useState(loadHistory)
@@ -130,6 +131,7 @@ export default function App() {
       const { chat, stats } = await parseInWorker(files, setParsing)
       setData({ chat, stats })
       setRange('all')
+      setMe('')
       setViewing(null)
       setTitle(name || chat.title || null)
       setChatType(chat.participants.length > 2 ? 'Friend group' : 'Friend')
@@ -184,17 +186,18 @@ export default function App() {
       let alias = null
       if (settings.anonymise) ({ chat: source, alias } = anonymise(view.chat))
       const stats = alias ? computeStats(source) : view.stats
-      lastRun.current = { source, alias, stats }
+      const meSent = me && alias ? alias[me] : me
+      lastRun.current = { source, alias, stats, me: meSent }
       const { report: raw, coverage, model } = await analyse({
         cfg,
-        chat: source, stats, chatType, tone, focus, deep, language,
+        chat: source, stats, chatType, tone, focus, deep, language, me: meSent,
         signal: ctrl.signal,
         onProgress: (p) => setProgress((old) => ({ ...old, ...p, note: p.note ?? (p.label ? '' : old?.note) })),
       })
       setProgress((o) => ({ ...o, pct: 95, label: 'Fact-checking quotes against your chat…', note: '' }))
       let r = verifyReport(raw, source.messages, source.participants)
       if (alias) r = deAnonymise(r, alias)
-      r._meta = { coverage, model: model || cfg.model || PROVIDERS[cfg.provider].defaultModel, provider: cfg.shared ? 'free shared key' : PROVIDERS[cfg.provider].label, tone, chatType, language, focus: focus.trim(), range: RANGES[range][0] }
+      r._meta = { coverage, model: model || cfg.model || PROVIDERS[cfg.provider].defaultModel, provider: cfg.shared ? 'free shared key' : PROVIDERS[cfg.provider].label, tone, chatType, language, me, focus: focus.trim(), range: RANGES[range][0] }
       setReport(r)
       if (historyOn) {
         setHistory(saveToHistory({
@@ -220,7 +223,7 @@ export default function App() {
     const cfg = makeCfg()
     if (!cfg) { setShowSettings(true); throw new Error('Add an API key first.') }
     const run = lastRun.current
-    const a = await ask({ cfg, chat: run.source, stats: run.stats, report, question, history: turns, tone, language })
+    const a = await ask({ cfg, chat: run.source, stats: run.stats, report, question, history: turns, tone, language, me: run.me })
     return run.alias ? deAnonymise(a, run.alias) : a
   }
 
@@ -348,6 +351,13 @@ export default function App() {
                 </div>
               </div>
             </div>
+            <label>
+              Which one is you?
+              <select value={me} onChange={(e) => setMe(e.target.value)}>
+                <option value="">Not in this chat / just looking</option>
+                {stats.participants.slice(0, 30).map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
+              </select>
+            </label>
             <label>
               Spill it in
               <select value={language} onChange={(e) => setLanguage(e.target.value)}>

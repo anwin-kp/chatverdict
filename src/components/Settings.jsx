@@ -1,5 +1,27 @@
 import { useEffect, useRef, useState } from 'react'
 import { PROVIDERS, listModels, sharedAvailable } from '../lib/ai.js'
+import { loadRatings, clearRatings } from '../lib/feedback.js'
+
+const SECTION_NAMES = { answer: 'You asked', who: 'Who cares more', insights: 'Stuff you missed', special: 'Type-specific section', then_now: 'Then vs now', eras: 'The eras', people: 'People, charges & one-liners', most_likely: 'Most likely to', awards: 'Awards' }
+
+function RatingsSummary() {
+  const [r, setR] = useState(loadRatings)
+  const [copied, setCopied] = useState(false)
+  const entries = Object.entries(r).filter(([, v]) => v.up + v.down > 0)
+  if (!entries.length) return null
+  return (
+    <div className="ratings">
+      <div className="label-sm">Your section ratings (this device only)</div>
+      {entries.sort((a, b) => (b[1].up - b[1].down) - (a[1].up - a[1].down)).map(([k, v]) => (
+        <div className="rating-row" key={k}><span>{SECTION_NAMES[k] || k}</span><span>👍 {v.up} · 👎 {v.down}</span></div>
+      ))}
+      <div className="row-btns" style={{ justifyContent: 'flex-start', marginTop: 8 }}>
+        <button className="ghost small-btn" onClick={async () => { try { await navigator.clipboard.writeText(JSON.stringify(r, null, 2)); setCopied(true) } catch { /* blocked */ } }}>{copied ? 'Copied ✓' : 'Copy ratings'}</button>
+        <button className="ghost small-btn" onClick={() => setR(clearRatings())}>Reset</button>
+      </div>
+    </div>
+  )
+}
 
 export default function Settings({ settings, onChange, onClose, historyOn, onHistory }) {
   const [models, setModels] = useState([])
@@ -106,6 +128,8 @@ export default function Settings({ settings, onChange, onClose, historyOn, onHis
           <input type="checkbox" checked={!!historyOn} onChange={(e) => onHistory?.(e.target.checked)} />
           Save my verdicts on this device so I can open them later (unticking deletes them)
         </label>
+
+        <RatingsSummary />
 
         <div className="note small">
           🔒 Your key and chat are sent only to {info.label}, directly from your browser. ChatVerdict has no server and never sees them.
