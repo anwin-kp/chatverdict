@@ -36,6 +36,24 @@ function Metric({ label, people, get, fmt = (v) => v.toLocaleString(), hint }) {
   )
 }
 
+const fmtRange = (a, b) => {
+  const o = { month: 'short', year: '2-digit' }
+  const x = new Date(a).toLocaleDateString(undefined, o)
+  const y = new Date(b).toLocaleDateString(undefined, o)
+  return x === y ? x : `${x} – ${y}`
+}
+
+function trend(periods, i) {
+  if (!i) return ''
+  const prev = periods[i - 1].perDay
+  const cur = periods[i].perDay
+  if (!prev) return ''
+  const ch = (cur - prev) / prev
+  if (ch > 0.25) return '▲'
+  if (ch < -0.25) return '▼'
+  return '→'
+}
+
 export default function StatsView({ stats }) {
   const people = stats.participants.slice(0, 8)
   const maxMonth = Math.max(...stats.monthly.map((m) => m.total), 1)
@@ -44,7 +62,14 @@ export default function StatsView({ stats }) {
 
   return (
     <>
-      <section className="card">
+      <section className="tiles fade-in">
+        <div className="tile"><b>{stats.total.toLocaleString()}</b><span>messages</span></div>
+        <div className="tile"><b>{stats.activeDays.toLocaleString()}</b><span>days talking</span></div>
+        <div className="tile"><b>{stats.sessions.toLocaleString()}</b><span>conversations</span></div>
+        <div className="tile"><b>{(stats.total / Math.max(1, stats.activeDays)).toFixed(0)}</b><span>msgs / active day</span></div>
+      </section>
+
+      <section className="card fade-in">
         <h2>The numbers</h2>
         <div className="legend">
           {people.map((p, i) => (
@@ -86,7 +111,7 @@ export default function StatsView({ stats }) {
         </div>
       </section>
 
-      <section className="card">
+      <section className="card fade-in">
         <h2>What changed over time</h2>
         <div className="months">
           {months.map((m) => (
@@ -101,6 +126,34 @@ export default function StatsView({ stats }) {
           ))}
         </div>
         {stats.monthly.length > 24 && <p className="muted small">Showing the last 24 months.</p>}
+
+        {stats.periods?.length > 1 && (
+          <>
+            <h3>Phase by phase</h3>
+            <div className="periods">
+              {stats.periods.map((b, i) => (
+                <div className="period" key={i}>
+                  <div className="period-head">
+                    <b>{fmtRange(b.start, b.end)}</b>
+                    <span className="muted small">{b.perDay.toFixed(1)} msgs/day {trend(stats.periods, i)}</span>
+                  </div>
+                  <div className="split thin">
+                    {b.people.slice(0, 8).map((p, j) => (
+                      <div key={p.name} className="split-seg" style={{ flex: p.messages || 0.0001, background: COLORS[j % COLORS.length] }} title={`${p.name}: ${p.messages}`} />
+                    ))}
+                  </div>
+                  <div className="period-people">
+                    {b.people.slice(0, 4).filter((p) => p.messages).map((p) => (
+                      <span key={p.name} className="small">
+                        <b>{p.name.split(' ')[0]}</b> {Math.round(p.share * 100)}% · started {p.initiations} · replies in {formatDuration(p.medianReplyMs)}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
 
         <h3>When you talk</h3>
         <div className="hours">

@@ -1,15 +1,15 @@
-import { useEffect, useMemo, useState } from 'react'
-import { parseWhatsApp } from './lib/parser.js'
+import { useEffect, useRef, useState } from 'react'
+import { analyse, CHAT_TYPES, TONES, PROVIDERS } from './lib/ai.js'
 import { computeStats } from './lib/stats.js'
-import { buildTranscript } from './lib/sample.js'
-import { buildPrompt, callModel, parseReport, CHAT_TYPES, TONES, PROVIDERS } from './lib/ai.js'
-import { readChatFile, titleFromFileName } from './lib/loadFile.js'
+import { verifyReport } from './lib/verify.js'
+import { readChatFiles, titleFromFileName } from './lib/loadFile.js'
 import { loadSettings, saveSettings } from './lib/settings.js'
 import { SAMPLE_CHAT } from './lib/sampleChat.js'
 import Upload from './components/Upload.jsx'
 import StatsView from './components/StatsView.jsx'
 import ReportView from './components/ReportView.jsx'
 import Settings from './components/Settings.jsx'
+import Loader from './components/Loader.jsx'
 
 // Replace names with "Person A/B/…" before sending, then swap them back in the report.
 function anonymise(chat) {
@@ -27,124 +27,149 @@ function anonymise(chat) {
 }
 
 function deAnonymise(obj, alias) {
-  // Longest alias first so "Person 1" doesn't clobber "Person 12"
   const pairs = Object.entries(alias).sort((a, b) => b[1].length - a[1].length)
   const swap = (s) => pairs.reduce((acc, [real, fake]) => acc.split(fake).join(real), s)
   const walk = (v) => {
     if (typeof v === 'string') return swap(v)
     if (Array.isArray(v)) return v.map(walk)
-    if (v && typeof v === 'object')
-      return Object.fromEntries(Object.entries(v).map(([k, val]) => [swap(k), walk(val)]))
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, val]) => [swap(k), walk(val)]))
     return v
   }
   return walk(obj)
 }
 
+function parseInWorker(files, onStage) {
+  return new Promise((resolve, reject) => {
+    const w = new Worker(new URL('./lib/worker.js', import.meta.url), { type: 'module' })
+    w.onmessage = (e) => {
+      const d = e.data
+      if (d.stage) onStage(d.stage)
+      if (d.error) { w.terminate(); reject(new Error(d.error)) }
+      if (d.done) { w.terminate(); resolve(d) }
+    }
+    w.onerror = (e) => { w.terminate(); reject(new Error(e.message || 'Could not read this file.')) }
+    w.postMessage({ files })
+  })
+}
+
 export default function App() {
-  const [chat, setChat] = useState(null)
+  const [data, setData] = useState(null) // { chat, stats }
   const [title, setTitle] = useState(null)
   const [error, setError] = useState('')
+  const [parsing, setParsing] = useState('')
   const [settings, setSettings] = useState(loadSettings)
   const [showSettings, setShowSettings] = useState(false)
   const [chatType, setChatType] = useState(CHAT_TYPES[0])
   const [tone, setTone] = useState('honest')
   const [focus, setFocus] = useState('')
   const [report, setReport] = useState(null)
-  const [loading, setLoading] = useState(false)
+  const [progress, setProgress] = useState(null)
+  const abortRef = useRef(null)
 
   useEffect(() => saveSettings(settings), [settings])
 
-  const stats = useMemo(() => (chat ? computeStats(chat) : null), [chat])
-
-  const openText = (text, name) => {
-    setError('')
-    setReport(null)
+  const load = async (files, name) => {
+    setError(''); setReport(null); setParsing('Opening file…')
     try {
-      const parsed = parseWhatsApp(text)
-      setChat(parsed)
+      const { chat, stats } = await parseInWorker(files, setParsing)
+      setData({ chat, stats })
       setTitle(name)
-      if (parsed.participants.length > 2) setChatType('Friend group')
+      setChatType(chat.participants.length > 2 ? 'Friend group' : 'Relationship')
+      window.scrollTo({ top: 0, behavior: 'smooth' })
     } catch (e) {
       setError(e.message)
+    } finally {
+      setParsing('')
     }
   }
 
-  const onFile = async (file) => {
+  const onFiles = async (fileList) => {
     try {
-      const { text, fileName } = await readChatFile(file)
-      openText(text, titleFromFileName(fileName) || titleFromFileName(file.name))
+      setParsing('Opening file…')
+      const files = await readChatFiles([...fileList])
+      await load(files, titleFromFileName(files[0].name) || titleFromFileName(fileList[0]?.name))
     } catch (e) {
-      setError(e.message)
+      setParsing(''); setError(e.message)
     }
   }
 
   const generate = async () => {
     const provider = settings.provider
-    if (!settings.keys[provider] && provider !== 'custom') {
-      setShowSettings(true)
-      return
-    }
-    setLoading(true)
+    if (!settings.keys[provider] && provider !== 'custom') { setShowSettings(true); return }
+    const ctrl = new AbortController()
+    abortRef.current = ctrl
     setError('')
+    setProgress({ pct: 5, label: 'Preparing the chat…', started: Date.now() })
     try {
-      let source = chat
+      let source = data.chat
       let alias = null
-      if (settings.anonymise) ({ chat: source, alias } = anonymise(chat))
-      const s = computeStats(source)
-      const transcript = buildTranscript(source.messages)
-      const prompt = buildPrompt({ stats: s, transcript, chatType, tone, focus })
-      const text = await callModel(
-        { provider, apiKey: settings.keys[provider], model: settings.models[provider], baseUrl: settings.baseUrl },
-        prompt
-      )
-      let r = parseReport(text)
+      if (settings.anonymise) ({ chat: source, alias } = anonymise(data.chat))
+      const stats = alias ? computeStats(source) : data.stats
+      const { report: raw, coverage } = await analyse({
+        cfg: { provider, apiKey: settings.keys[provider], model: settings.models[provider], baseUrl: settings.baseUrl },
+        chat: source, stats, chatType, tone, focus,
+        signal: ctrl.signal,
+        onProgress: (p) => setProgress((old) => ({ ...old, ...p, note: p.note ?? (p.label ? '' : old?.note) })),
+      })
+      setProgress((o) => ({ ...o, pct: 95, label: 'Fact-checking quotes against your chat…', note: '' }))
+      let r = verifyReport(raw, source.messages, source.participants)
       if (alias) r = deAnonymise(r, alias)
-      r._meta = { sampled: transcript.sampled, included: transcript.included, model: settings.models[provider] || PROVIDERS[provider].defaultModel, tone, chatType }
+      r._meta = { coverage, model: settings.models[provider] || PROVIDERS[provider].defaultModel, provider: PROVIDERS[provider].label, tone, chatType }
       setReport(r)
-      setTimeout(() => document.getElementById('report')?.scrollIntoView({ behavior: 'smooth' }), 50)
+      setTimeout(() => document.getElementById('report')?.scrollIntoView({ behavior: 'smooth' }), 80)
     } catch (e) {
-      setError(e.message)
+      if (e.name !== 'AbortError') setError(e.message)
     } finally {
-      setLoading(false)
+      setProgress(null)
+      abortRef.current = null
     }
   }
 
   const reset = () => {
-    setChat(null); setReport(null); setError(''); setFocus(''); setTitle(null)
+    abortRef.current?.abort()
+    setData(null); setReport(null); setError(''); setFocus(''); setTitle(null)
   }
+
+  const stats = data?.stats
+  const keyReady = !!settings.keys[settings.provider] || settings.provider === 'custom'
 
   return (
     <div className="app">
       <header className="topbar">
-        <button className="brand" onClick={reset}>⚖️ ChatVerdict</button>
-        <button className="ghost" onClick={() => setShowSettings(true)}>
-          ⚙️ {settings.keys[settings.provider] ? PROVIDERS[settings.provider].label : 'Add API key'}
+        <button className="brand" onClick={reset}><span className="logo">⚖️</span> ChatVerdict</button>
+        <button className={`ghost pill ${keyReady ? 'ok' : ''}`} onClick={() => setShowSettings(true)}>
+          {keyReady ? `● ${PROVIDERS[settings.provider].label}` : '🔑 Add API key'}
         </button>
       </header>
 
-      {!chat && (
-        <Upload onFile={onFile} onSample={() => openText(SAMPLE_CHAT, 'Maya & Leo (demo)')} error={error} />
+      {!data && (
+        <Upload
+          onFiles={onFiles}
+          onSample={() => load([{ name: 'sample.txt', text: SAMPLE_CHAT }], 'Maya & Leo (demo)')}
+          error={error}
+          parsing={parsing}
+        />
       )}
 
-      {chat && stats && (
+      {data && stats && (
         <main className="content">
-          <section className="card hero-mini">
+          <section className="card hero-mini fade-in">
             <div>
-              <h1>{title || stats.participants.map((p) => p.name).join(' & ')}</h1>
+              <span className="badge">{data.chat.source}</span>
+              <h1>{title || stats.participants.slice(0, 4).map((p) => p.name).join(' & ')}{stats.participants.length > 4 ? ' & co' : ''}</h1>
               <p className="muted">
-                {stats.total.toLocaleString()} messages · {new Date(stats.first).toLocaleDateString()} →{' '}
-                {new Date(stats.last).toLocaleDateString()}
+                {stats.total.toLocaleString()} messages · {new Date(stats.first).toLocaleDateString()} → {new Date(stats.last).toLocaleDateString()}
               </p>
             </div>
-            <button className="ghost" onClick={reset}>Upload another</button>
+            <button className="ghost" onClick={reset}>New chat</button>
           </section>
 
           <StatsView stats={stats} />
 
-          <section className="card">
+          <section className="card fade-in" id="verdict-form">
             <h2>Get the verdict</h2>
-            <p className="muted">
-              Uses your own AI key. Your chat goes straight from this browser to {PROVIDERS[settings.provider].label} — no server in between.
+            <p className="muted small">
+              The Judge reads the <b>whole</b> chat (long chats are read in parts), sticks to the real numbers above, and every quote is fact-checked against your messages.
             </p>
             <div className="field-row">
               <label>
@@ -153,33 +178,34 @@ export default function App() {
                   {CHAT_TYPES.map((t) => <option key={t}>{t}</option>)}
                 </select>
               </label>
-              <label>
+              <div className="label">
                 Tone
-                <select value={tone} onChange={(e) => setTone(e.target.value)}>
-                  {Object.keys(TONES).map((t) => <option key={t} value={t}>{t[0].toUpperCase() + t.slice(1)}</option>)}
-                </select>
-              </label>
+                <div className="seg">
+                  {Object.keys(TONES).map((t) => (
+                    <button key={t} className={tone === t ? 'active' : ''} onClick={() => setTone(t)} type="button">
+                      {t === 'savage' ? '🔥 Savage' : t === 'honest' ? '🎯 Honest' : '🫶 Wholesome'}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
             <label>
-              Anything specific you want to know? (optional)
-              <input
-                value={focus}
-                onChange={(e) => setFocus(e.target.value)}
-                placeholder="e.g. Does she actually like me? Who's the funniest in the group?"
-                maxLength={200}
-              />
+              Anything specific you want to know? <span className="muted">(optional)</span>
+              <input value={focus} onChange={(e) => setFocus(e.target.value)} maxLength={200}
+                placeholder="e.g. Does she actually like me? Who's the funniest in the group?" />
             </label>
             <label className="check">
-              <input
-                type="checkbox"
-                checked={settings.anonymise}
-                onChange={(e) => setSettings({ ...settings, anonymise: e.target.checked })}
-              />
-              Replace names with "Person A/B…" before sending (names typed inside messages are not changed)
+              <input type="checkbox" checked={settings.anonymise} onChange={(e) => setSettings({ ...settings, anonymise: e.target.checked })} />
+              <span>Hide names from the AI (sent as "Person A/B…", restored in your report)</span>
             </label>
-            <button className="primary big" onClick={generate} disabled={loading}>
-              {loading ? 'The Judge is reading every message…' : report ? 'Generate again' : '⚖️ Get the verdict'}
-            </button>
+
+            {progress ? (
+              <Loader progress={progress} onCancel={() => abortRef.current?.abort()} />
+            ) : (
+              <button className="primary big" onClick={generate}>
+                {report ? '↻ Generate again' : keyReady ? '⚖️ Get the verdict' : '🔑 Add a free API key to continue'}
+              </button>
+            )}
             {error && <p className="error">{error}</p>}
           </section>
 
@@ -187,13 +213,11 @@ export default function App() {
         </main>
       )}
 
-      {showSettings && (
-        <Settings settings={settings} onChange={setSettings} onClose={() => setShowSettings(false)} />
-      )}
+      {showSettings && <Settings settings={settings} onChange={setSettings} onClose={() => setShowSettings(false)} />}
 
       <footer className="footer">
-        Free &amp; open source · Your chat never touches our servers (there aren't any) ·{' '}
-        <a href="https://github.com/" target="_blank" rel="noreferrer">GitHub</a>
+        Free &amp; open source · No servers, no tracking ·{' '}
+        <a href="https://github.com/anwin-kp/chatverdict" target="_blank" rel="noreferrer">GitHub</a>
       </footer>
     </div>
   )

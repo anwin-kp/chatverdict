@@ -74,7 +74,7 @@ export default function Settings({ settings, onChange, onClose }) {
               placeholder={info.defaultModel}
               onChange={(e) => set({ models: { ...settings.models, [p]: e.target.value.trim() } })}
             />
-            <button className="ghost" onClick={load} disabled={loadingModels}>{loadingModels ? '…' : 'Load models'}</button>
+            <button className="ghost" onClick={load} disabled={loadingModels}>{loadingModels ? 'Checking…' : 'Check key & load models'}</button>
           </div>
           <datalist id="model-list">{models.map((m) => <option key={m} value={m} />)}</datalist>
         </label>

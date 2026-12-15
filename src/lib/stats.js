@@ -137,6 +137,7 @@ export function computeStats({ messages, participants }) {
     for (const [e, c] of Object.entries(people[name].emojiCount)) allEmoji[e] = (allEmoji[e] || 0) + c
 
   return {
+    periods: computePeriods(messages, participants),
     total,
     participants: list,
     isGroup: participants.length > 2,
@@ -150,6 +151,53 @@ export function computeStats({ messages, participants }) {
     monthly: months.map((m) => ({ month: m, ...monthly[m], total: Object.values(monthly[m]).reduce((a, b) => a + b, 0) })),
     topEmojis: top(allEmoji, 8),
   }
+}
+
+// Splits the chat into up to 6 equal time periods with per-person numbers,
+// so "what changed" is grounded in data rather than vibes.
+export function computePeriods(messages, participants) {
+  const first = messages[0].ts
+  const last = messages[messages.length - 1].ts
+  const months = Math.max(1, Math.round((last - first) / (30 * 864e5)))
+  const n = Math.min(6, months, Math.max(1, Math.floor(messages.length / 30)))
+  const span = (last - first) / n || 1
+  const buckets = Array.from({ length: n }, (_, i) => ({
+    start: first + i * span,
+    end: first + (i + 1) * span,
+    total: 0,
+    people: Object.fromEntries(participants.map((p) => [p, { messages: 0, initiations: 0, replies: [], words: 0 }])),
+  }))
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i]
+    const prev = messages[i - 1]
+    const b = buckets[Math.min(n - 1, Math.floor((m.ts - first) / span))]
+    const p = b.people[m.sender]
+    b.total++
+    p.messages++
+    if (m.type === 'text') p.words += m.text.split(/\s+/).filter(Boolean).length
+    if (!prev || m.ts - prev.ts > SESSION_GAP) p.initiations++
+    else if (prev.sender !== m.sender && m.ts - prev.ts <= MAX_REPLY) p.replies.push(m.ts - prev.ts)
+  }
+  return buckets.map((b) => {
+    const days = Math.max(1, (b.end - b.start) / 864e5)
+    return {
+      start: b.start,
+      end: b.end,
+      total: b.total,
+      perDay: b.total / days,
+      people: participants.map((name) => {
+        const p = b.people[name]
+        return {
+          name,
+          messages: p.messages,
+          share: b.total ? p.messages / b.total : 0,
+          initiations: p.initiations,
+          medianReplyMs: median(p.replies),
+          avgWords: p.messages ? p.words / p.messages : 0,
+        }
+      }),
+    }
+  })
 }
 
 export function formatDuration(ms) {

@@ -36,6 +36,16 @@ export const PROVIDERS = {
   },
 }
 
+// How much transcript (in characters) each provider gets in one request.
+// ~4 chars per token; kept well under context limits and free-tier per-minute caps.
+export const CONTEXT_CHARS = {
+  gemini: 500_000,
+  anthropic: 400_000,
+  openai: 300_000,
+  openrouter: 90_000,
+  custom: 40_000,
+}
+
 export const CHAT_TYPES = [
   'Relationship', 'Crush', 'Situationship', 'Ex', 'Best friend',
   'Friend group', 'Family', 'Long distance', 'Work',
@@ -47,97 +57,174 @@ export const TONES = {
   wholesome: 'Wholesome: warm, affectionate, celebrates the bond, gentle jokes only.',
 }
 
-const SCHEMA = `{
+const TYPE_FOCUS = {
+  Relationship: 'Focus on effort balance, affection, conflict and repair, and how the relationship has evolved.',
+  Crush: 'Focus on signs of interest from each side: who initiates, reply speed, questions, flirting, effort. Be honest if interest looks one-sided.',
+  Situationship: 'Focus on mixed signals, who is more invested, and whether this is heading somewhere.',
+  Ex: 'Focus on how the dynamic shifted over time and where it went wrong, fairly to both sides.',
+  'Best friend': 'Focus on loyalty, support, running jokes and who shows up for whom.',
+  'Friend group': 'This is a group: "who cares more" means who holds the group together. Give every active member a role.',
+  Family: 'Focus on who keeps the family connected, care shown, and recurring family themes. Keep it affectionate.',
+  'Long distance': 'Focus on consistency, time-zone effort, planning visits and keeping the spark alive.',
+  Work: 'Focus on responsiveness, who drives decisions, communication style and collaboration. Keep it professional-funny.',
+}
+
+const pad = (n) => String(n).padStart(2, '0')
+const fmtTs = (ts) => {
+  const d = new Date(ts)
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+const fmtDate = (ts) => new Date(ts).toISOString().slice(0, 10)
+const toLine = (m) =>
+  `[${fmtTs(m.ts)}] ${m.sender}: ${m.type === 'text' ? m.text.replace(/\n+/g, ' / ') : m.type === 'media' ? '<media>' : '<deleted>'}`
+
+// ---------- prompts ----------
+
+const EVIDENCE = `[{ "quote": "exact words copied from ONE message", "sender": "name" }]`
+
+const REPORT_SCHEMA = `{
   "title": "punchy 3-8 word title for this chat",
   "vibe": "one-sentence summary of the dynamic",
   "who_cares_more": {
     "winner": "exact participant name, or \\"Tie\\"",
-    "scores": { "<participant name>": <0-100 integer, all scores sum to 100> },
-    "explanation": "2-4 sentences with concrete evidence from the chat"
+    "scores": { "<participant name>": <integer 0-100; all scores sum to 100> },
+    "confidence": "low | medium | high",
+    "explanation": "3-5 sentences citing specific numbers and moments",
+    "evidence": ${EVIDENCE}
   },
   "what_changed": [
-    { "period": "e.g. Jan–Mar 2024", "summary": "how the dynamic looked in this phase" }
+    { "period": "e.g. Jan–Mar 2024", "summary": "dynamic in this phase, with numbers", "evidence": ${EVIDENCE} }
   ],
   "people": [
     {
       "name": "exact participant name",
-      "archetype": "funny 2-4 word label, e.g. The Double Texter",
-      "verdict": "2-3 sentence honest take on this person in this chat",
-      "green_flags": ["short", "items"],
-      "red_flags": ["short", "items"]
+      "archetype": "funny 2-4 word label",
+      "verdict": "2-4 sentence honest take, specific to this chat",
+      "green_flags": ["specific", "items"],
+      "red_flags": ["specific", "items"],
+      "evidence": ${EVIDENCE}
     }
   ],
-  "inside_jokes": ["recurring jokes, nicknames or themes"],
-  "best_moment": { "quote": "short quote from the chat (max 25 words)", "why": "why it's the best moment" },
+  "awards": [{ "award": "e.g. Night Owl, Ghost, Hype Person", "name": "participant", "reason": "short, based on stats or moments" }],
+  "inside_jokes": ["recurring jokes, nicknames or themes actually present"],
+  "best_moment": { "quote": "exact words from one message (max 25 words)", "why": "why it's the best moment" },
   "prediction": "playful prediction for where this is heading",
   "final_verdict": "2-3 sentence closing verdict"
 }`
 
-export function buildPrompt({ stats, transcript, chatType, tone, focus }) {
-  const statLines = stats.participants
+function statsBlock(stats) {
+  const people = stats.participants
+    .slice(0, 15)
     .map(
       (p) =>
-        `- ${p.name}: ${p.messages} msgs (${Math.round(p.share * 100)}%), avg ${p.avgWords.toFixed(1)} words/msg, ` +
-        `started ${p.initiations} of ${stats.sessions} conversations, median reply ${formatDuration(p.medianReplyMs)}, ` +
-        `${p.doubleTexts} double-texts, ${p.questions} questions, ${p.lateNight} late-night msgs (00-05h), ` +
-        `${p.emojis} emojis, ${p.deleted} deleted, effort heuristic ${p.effort}/100`
+        `- ${p.name}: ${p.messages} msgs (${Math.round(p.share * 100)}%), ${p.avgWords.toFixed(1)} words/msg, ` +
+        `started ${p.initiations}/${stats.sessions} conversations (${Math.round(p.initiationShare * 100)}%), ` +
+        `median reply ${formatDuration(p.medianReplyMs)}, ${p.doubleTexts} double-texts, ${p.questions} questions, ` +
+        `${p.lateNight} late-night msgs, ${p.emojis} emojis, ${p.media} media, ${p.deleted} deleted, effort index ${p.effort}/100`
     )
     .join('\n')
 
-  const monthly = stats.monthly
-    .map((m) => `${m.month}: ${stats.participants.map((p) => `${p.name} ${m[p.name] || 0}`).join(', ')}`)
+  const periods = (stats.periods || [])
+    .map(
+      (b) =>
+        `${fmtDate(b.start)} → ${fmtDate(b.end)}: ${b.total} msgs (${b.perDay.toFixed(1)}/day). ` +
+        b.people
+          .filter((p) => p.messages)
+          .slice(0, 8)
+          .map((p) => `${p.name} ${Math.round(p.share * 100)}%, started ${p.initiations}, reply ${formatDuration(p.medianReplyMs)}`)
+          .join('; ')
+    )
     .join('\n')
 
-  const system = `You are "The Judge", the narrator of ChatVerdict — an app that reads a chat export and delivers an entertaining, insightful verdict on the people in it.
+  return `Participants: ${stats.participants.map((p) => p.name).join(', ')}
+Period: ${fmtDate(stats.first)} → ${fmtDate(stats.last)} (${stats.total} messages, ${stats.activeDays} active days, ${stats.sessions} separate conversations)
 
-Tone: ${TONES[tone] || TONES.honest}
+Per-person stats (computed exactly from the full chat — treat as ground truth):
+${people}
 
-Rules:
-- Base every claim on the stats and transcript. Quote or reference real moments; never invent quotes.
-- Use participant names exactly as written.
-- Do not diagnose mental health conditions or attachment styles, and don't comment on appearance, race, religion, gender, sexuality or disability.
-- If the chat shows signs of abuse, threats, coercion or someone in danger, drop the jokes for that part and say so gently and seriously in final_verdict.
-- If the chat is mostly in a language other than English (e.g. Malayalam, Hindi, Manglish), you may echo its flavour, but write the report in English and keep quotes in the original.
-- Return ONLY valid JSON matching this schema, with no markdown fences:
-${SCHEMA}`
-
-  const user = `Chat type: ${chatType}${stats.isGroup ? ' (group chat)' : ''}
-${focus ? `The user especially wants to know: ${focus}\n` : ''}
-Participants: ${stats.participants.map((p) => p.name).join(', ')}
-Period: ${new Date(stats.first).toDateString()} → ${new Date(stats.last).toDateString()} (${stats.total} messages, ${stats.activeDays} active days)
-
-Computed stats:
-${statLines}
-
-Messages per month:
-${monthly}
-
-Transcript${transcript.sampled ? ' (sampled evenly across the whole chat; gaps are marked)' : ''}:
-${transcript.text}`
-
-  return { system, user }
+How it changed over time (equal time periods):
+${periods}`
 }
 
-async function post(url, headers, body) {
+function systemPrompt({ tone, chatType }) {
+  return `You are "The Judge", narrator of ChatVerdict — an app that reads a chat export and delivers an entertaining but ACCURATE verdict on the people in it.
+
+Tone: ${TONES[tone] || TONES.honest}
+Chat type: ${chatType}. ${TYPE_FOCUS[chatType] || ''}
+
+Accuracy rules (most important):
+- The stats were computed from the full chat and are facts. Never contradict them. Cite real numbers.
+- "who_cares_more" must follow from the evidence: initiation share, reply speed, effort, affection, questions, follow-through. If stats and messages disagree, say so and explain. Use "confidence": "low" when the signal is weak or the chat is short.
+- Every "quote" must be copied character-for-character from a single message in the transcript or notes. Never paraphrase inside "quote" and never invent. Quotes that can't be found are deleted automatically.
+- Only mention events, jokes and topics that actually appear. If unsure, leave it out.
+- Use participant names exactly as written.
+
+Safety rules:
+- Don't diagnose mental health conditions or attachment styles; don't comment on appearance, race, religion, caste, gender, sexuality or disability.
+- If the chat shows abuse, threats, coercion or someone in danger, drop the jokes for that part and say so gently and seriously in final_verdict.
+
+Language: write the report in English. If the chat is in Malayalam, Hindi, Manglish etc., understand it fully and keep quotes in the original.
+
+Return ONLY valid JSON (no markdown fences) matching:
+${REPORT_SCHEMA}`
+}
+
+function notesPrompt(chunk, i, n, chatType) {
+  return {
+    system: `You are analysing part ${i + 1} of ${n} of a ${chatType} chat for a later report. Be factual and specific. Return ONLY valid JSON:
+{
+  "period": "first date → last date of this part",
+  "summary": "4-6 sentences: what happened, main topics, the mood",
+  "dynamics": { "<participant>": "how this person behaves in this part: effort, tone, affection, conflict" },
+  "shifts": "any change in the relationship within this part",
+  "inside_jokes": ["recurring jokes or nicknames"],
+  "key_moments": [{ "date": "YYYY-MM-DD", "sender": "name", "quote": "exact words copied from one message", "why": "why it matters" }]
+}
+Include 4-8 key_moments: sweet, funny, tense, or revealing. Quotes must be copied exactly.`,
+    user: chunk,
+  }
+}
+
+// ---------- transport ----------
+
+const sleep = (ms, signal) =>
+  new Promise((res, rej) => {
+    const t = setTimeout(res, ms)
+    signal?.addEventListener('abort', () => { clearTimeout(t); rej(new DOMException('Cancelled', 'AbortError')) }, { once: true })
+  })
+
+class ProviderError extends Error {
+  constructor(msg, status, retryAfter) { super(msg); this.status = status; this.retryAfter = retryAfter }
+}
+
+async function post(url, headers, body, signal) {
   let res
   try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...headers },
-      body: JSON.stringify(body),
-    })
+    res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), signal })
   } catch (e) {
-    throw new Error(`Network error reaching the provider (${e.message}). Check your connection or endpoint URL.`)
+    if (e.name === 'AbortError') throw e
+    throw new ProviderError(`Network error reaching the provider (${e.message}). Check your connection or endpoint URL.`, 0)
   }
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
     const msg = data?.error?.message || data?.message || res.statusText
-    throw new Error(`Provider error ${res.status}: ${msg}`)
+    const ra = Number(res.headers.get('retry-after')) || Number((msg.match(/retry in ([\d.]+)s/i) || [])[1]) || 0
+    throw new ProviderError(friendlyError(res.status, msg), res.status, ra)
   }
   return data
 }
 
-export async function callModel({ provider, apiKey, model, baseUrl }, { system, user }) {
+function friendlyError(status, msg) {
+  if (status === 400 && /api key/i.test(msg)) return 'That API key was rejected. Check it in Settings.'
+  if (status === 401 || status === 403) return `The provider refused the key (${status}). Check the key and that this model is enabled for it. (${msg})`
+  if (status === 404) return `Model not found (${msg}). Open Settings → Load models and pick one from the list.`
+  if (status === 429) return `Rate limit hit — free tiers allow only a few requests per minute. Wait a minute and try again. (${msg})`
+  if (status === 413 || /too long|context length|maximum context|too many tokens/i.test(msg))
+    return 'The chat is too long for this model. Pick a model with a larger context (e.g. Gemini Flash).'
+  return `Provider error ${status}: ${msg}`
+}
+
+async function rawCall({ provider, apiKey, model, baseUrl }, { system, user }, signal, json = true) {
   model = model || PROVIDERS[provider].defaultModel
   if (!apiKey && provider !== 'custom') throw new Error('Add your API key in Settings first.')
 
@@ -148,56 +235,165 @@ export async function callModel({ provider, apiKey, model, baseUrl }, { system, 
       {
         systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: 'user', parts: [{ text: user }] }],
-        generationConfig: { responseMimeType: 'application/json', temperature: 0.9 },
-      }
+        generationConfig: { ...(json ? { responseMimeType: 'application/json' } : {}), temperature: 0.6, maxOutputTokens: 8192 },
+      },
+      signal
     )
-    return data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || ''
+    const cand = data?.candidates?.[0]
+    if (!cand && data?.promptFeedback?.blockReason)
+      throw new Error(`Gemini blocked this chat (${data.promptFeedback.blockReason}). Try another provider.`)
+    return cand?.content?.parts?.filter((p) => !p.thought).map((p) => p.text || '').join('') || ''
   }
 
   if (provider === 'anthropic') {
     const data = await post(
       'https://api.anthropic.com/v1/messages',
-      {
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-        'anthropic-dangerous-direct-browser-access': 'true',
-      },
-      { model, max_tokens: 4096, system, messages: [{ role: 'user', content: user }] }
+      { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+      { model, max_tokens: 8192, temperature: 0.6, system, messages: [{ role: 'user', content: user }] },
+      signal
     )
     return data?.content?.filter((c) => c.type === 'text').map((c) => c.text).join('') || ''
   }
 
-  // OpenAI-compatible: openai, openrouter, custom
   const base =
     provider === 'openai' ? 'https://api.openai.com/v1'
     : provider === 'openrouter' ? 'https://openrouter.ai/api/v1'
     : (baseUrl || '').replace(/\/+$/, '')
   if (!base) throw new Error('Set the base URL for your custom endpoint in Settings.')
   const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : {}
-  if (provider === 'openrouter') headers['X-Title'] = 'ChatVerdict'
-  const body = {
-    model,
-    messages: [
-      { role: 'system', content: system },
-      { role: 'user', content: user },
-    ],
-  }
-  if (provider === 'openai') body.response_format = { type: 'json_object' }
-  const data = await post(`${base}/chat/completions`, headers, body)
+  if (provider === 'openrouter') { headers['X-Title'] = 'ChatVerdict'; headers['HTTP-Referer'] = location.origin }
+  const body = { model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }
+  if (json && provider !== 'custom') body.response_format = { type: 'json_object' }
+  const data = await post(`${base}/chat/completions`, headers, body, signal)
   return data?.choices?.[0]?.message?.content || ''
 }
 
-export function parseReport(text) {
-  const cleaned = text.replace(/^\s*```(?:json)?/i, '').replace(/```\s*$/, '')
-  const start = cleaned.indexOf('{')
-  const end = cleaned.lastIndexOf('}')
-  if (start < 0 || end < start) throw new Error('The AI did not return a report. Try again or switch model.')
-  try {
-    return JSON.parse(cleaned.slice(start, end + 1))
-  } catch {
-    throw new Error('The AI returned malformed JSON. Try again — or pick a larger model.')
+// Retries rate limits and server hiccups with backoff.
+async function call(cfg, prompt, { signal, onWait } = {}) {
+  const delays = [4000, 12000, 30000]
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await rawCall(cfg, prompt, signal)
+    } catch (e) {
+      const retryable = e instanceof ProviderError && (e.status === 429 || e.status >= 500 || e.status === 0)
+      if (!retryable || attempt >= delays.length) throw e
+      const wait = Math.min(60000, Math.max(delays[attempt], (e.retryAfter || 0) * 1000))
+      onWait?.(wait)
+      await sleep(wait, signal)
+    }
   }
 }
+
+export function parseJSON(text) {
+  const cleaned = String(text).replace(/^\s*```(?:json)?/i, '').replace(/```\s*$/, '')
+  const start = cleaned.indexOf('{')
+  const end = cleaned.lastIndexOf('}')
+  if (start < 0 || end < start) throw new SyntaxError('no json')
+  const body = cleaned.slice(start, end + 1)
+  try {
+    return JSON.parse(body)
+  } catch {
+    // common model slip-ups: trailing commas, smart quotes around keys
+    return JSON.parse(body.replace(/,\s*([}\]])/g, '$1').replace(/[“”]/g, '"'))
+  }
+}
+
+async function callJSON(cfg, prompt, opts) {
+  const text = await call(cfg, prompt, opts)
+  try {
+    return parseJSON(text)
+  } catch {
+    const fixed = await call(
+      cfg,
+      { system: 'Fix this into valid JSON. Return ONLY the corrected JSON, nothing else.', user: text.slice(0, 60000) },
+      opts
+    )
+    try { return parseJSON(fixed) } catch { throw new Error('The AI returned an unreadable report twice. Try again or pick a larger model.') }
+  }
+}
+
+// ---------- pipeline ----------
+
+function chunkLines(lines, size) {
+  const chunks = []
+  let cur = []
+  let len = 0
+  for (const l of lines) {
+    if (len + l.length > size && cur.length) { chunks.push(cur); cur = []; len = 0 }
+    cur.push(l); len += l.length + 1
+  }
+  if (cur.length) chunks.push(cur)
+  return chunks
+}
+
+async function pool(items, limit, fn) {
+  const out = new Array(items.length)
+  let next = 0
+  const worker = async () => { while (next < items.length) { const i = next++; out[i] = await fn(items[i], i) } }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  return out
+}
+
+/**
+ * Generates the report.
+ * Short chats: one call with the whole transcript.
+ * Long chats: every part is summarised first (so nothing is skipped), then the
+ * verdict is written from all the notes + the most recent messages + exact stats.
+ */
+export async function analyse({ cfg, chat, stats, chatType, tone, focus, signal, onProgress }) {
+  const lines = chat.messages.map(toLine)
+  const totalChars = lines.reduce((s, l) => s + l.length + 1, 0)
+  const budget = CONTEXT_CHARS[cfg.provider] || 40_000
+  const system = systemPrompt({ tone, chatType })
+  const header = `${focus ? `The user especially wants to know: ${focus}\n\n` : ''}${statsBlock(stats)}`
+  const wait = (ms) => onProgress?.({ note: `Rate limited — retrying in ${Math.round(ms / 1000)}s…` })
+
+  if (totalChars <= budget) {
+    onProgress?.({ step: 'judge', pct: 35, label: `The Judge is reading all ${lines.length.toLocaleString()} messages…` })
+    const report = await callJSON(cfg, { system, user: `${header}\n\nFull transcript:\n${lines.join('\n')}` }, { signal, onWait: wait })
+    return { report, coverage: { mode: 'full', read: lines.length, total: lines.length } }
+  }
+
+  // Map: summarise each part
+  const partSize = Math.min(budget * 0.85, 180_000)
+  const chunks = chunkLines(lines, partSize)
+  const concurrency = cfg.provider === 'gemini' || cfg.provider === 'openrouter' ? 2 : 3
+  let done = 0
+  onProgress?.({ step: 'notes', pct: 10, label: `Long chat — reading it in ${chunks.length} parts…` })
+  const notes = await pool(chunks, concurrency, async (chunk, i) => {
+    try {
+      const n = await callJSON(cfg, notesPrompt(chunk.join('\n'), i, chunks.length, chatType), { signal, onWait: wait })
+      return { part: i + 1, ...n }
+    } catch (e) {
+      if (e.name === 'AbortError') throw e
+      return { part: i + 1, period: `${chunk[0].slice(1, 11)} → ${chunk[chunk.length - 1].slice(1, 11)}`, summary: '(this part could not be analysed)' }
+    } finally {
+      done++
+      onProgress?.({ step: 'notes', pct: 10 + Math.round((done / chunks.length) * 60), label: `Read part ${done} of ${chunks.length}…` })
+    }
+  })
+
+  // Reduce: write the verdict
+  onProgress?.({ step: 'judge', pct: 75, label: 'The Judge is writing the verdict…' })
+  const notesText = JSON.stringify(notes)
+  const tailBudget = Math.max(10_000, Math.min(budget - notesText.length - header.length - 20_000, budget * 0.35))
+  const tail = []
+  let len = 0
+  for (let i = lines.length - 1; i >= 0 && len + lines[i].length < tailBudget; i--) { tail.unshift(lines[i]); len += lines[i].length + 1 }
+  const user = `${header}
+
+Notes on every part of the chat, in order (quotes inside are exact):
+${notesText}
+
+Most recent ${tail.length.toLocaleString()} messages, verbatim:
+${tail.join('\n')}`
+  const report = await callJSON(cfg, { system, user }, { signal, onWait: wait })
+  return { report, coverage: { mode: 'parts', parts: chunks.length, read: lines.length, total: lines.length } }
+}
+
+// Back-compat helpers
+export const callModel = (cfg, prompt) => call(cfg, prompt)
+export const parseReport = parseJSON
 
 // Fetch the model list so users aren't stuck with a stale default name.
 export async function listModels({ provider, apiKey, baseUrl }) {

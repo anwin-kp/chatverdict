@@ -1,6 +1,6 @@
 # ⚖️ ChatVerdict
 
-Free, open-source chat analyser. Upload a WhatsApp export and get:
+Free, open-source chat analyser. Upload a WhatsApp, Telegram or Instagram export and get:
 
 - **The numbers**: who texts more, who starts conversations, reply times, double texts, late-night texts, emojis, favourite words and a rough "effort score"
 - **What changed**: messages per month per person, and when you talk
@@ -13,6 +13,13 @@ It's a static site. There's no backend, so everything runs in the browser:
 - Optionally, names are replaced with "Person A/B…" before sending and swapped back in the report.
 
 Hosting costs nothing, and you never handle anyone's chats or keys.
+
+## How it stays accurate
+
+- **The whole chat is read.** Short chats go to the model in full. Long chats are split into parts, each part is summarised (with exact key quotes), and the verdict is written from all the notes plus the most recent messages verbatim.
+- **Numbers are ground truth.** Per-person and phase-by-phase stats are computed exactly in the browser and given to the model, which must not contradict them. The report shows "The Judge says" next to "The numbers say".
+- **Quotes are fact-checked.** Every quote the AI cites is matched against the real messages (exact, stitched or ≥85% word match). Quotes it can't find are removed, and the rest are shown with ✓ verified, the real sender and the date.
+- **Robust calls.** Rate limits and server errors are retried with backoff, broken JSON is repaired automatically, and a run can be cancelled.
 
 ## Run locally
 
@@ -45,6 +52,8 @@ Model names change over time. Settings has a **Load models** button that fetches
 | --- | --- |
 | WhatsApp Android | `.txt` (`31/12/23, 9:15 pm - Name: msg`) — 12h/24h, any date order |
 | WhatsApp iPhone | `.zip` or `_chat.txt` (`[31/12/2023, 21:15:32] Name: msg`) |
+| Telegram Desktop | `result.json` (Export chat history → JSON) |
+| Instagram / Messenger | `message_1.json` … (Download your information → JSON), several files at once |
 
 The date order (DMY/MDY/YMD) is detected automatically. Multi-line messages, media placeholders, deleted and edited messages, and system notices are handled.
 
@@ -53,9 +62,12 @@ The date order (DMY/MDY/YMD) is detected automatically. Multi-line messages, med
 ```
 src/
   lib/parser.js     WhatsApp export → messages
+  lib/parsers.js    format detection + Telegram / Instagram / Messenger
+  lib/worker.js     parsing + stats in a Web Worker
+  lib/verify.js     quote fact-checking and name matching
   lib/stats.js      all metrics (pure JS, unit-tested)
   lib/sample.js     fits long chats into the AI context by sampling windows across the timeline
-  lib/ai.js         prompt, providers (BYOK), model listing, JSON parsing
+  lib/ai.js         prompts, full-chat / multi-part pipeline, retries, providers (BYOK)
   lib/loadFile.js   .txt / .zip reading (JSZip)
   components/       Upload, StatsView, Settings, ReportView
 test/               node:test unit tests
@@ -63,8 +75,7 @@ test/               node:test unit tests
 
 ## Roadmap ideas
 
-- iMessage, Telegram (JSON export) and Instagram (JSON) parsers
-- Share the report as an image (html-to-image)
+- iMessage export support
 - Group-chat awards (the ghost, the hype person, the night owl…)
 - Optional free tier via a Cloudflare Worker proxy holding your own Gemini key
 
