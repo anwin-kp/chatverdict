@@ -94,7 +94,15 @@ function mockFetch(handler) {
     calls.push({ url, body })
     const out = handler(body, calls.length)
     if (out.status) return new Response(JSON.stringify({ error: { message: 'slow down' } }), { status: out.status })
-    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(out) }] } }] }), { status: 200 })
+    const text = JSON.stringify(out)
+    if (String(url).includes('streamGenerateContent')) {
+      // real Gemini streams Server-Sent Events in several chunks
+      const half = Math.ceil(text.length / 2)
+      const sse = [text.slice(0, half), text.slice(half)]
+        .map((t, i) => `data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: t }] }, ...(i ? { finishReason: 'STOP' } : {}) }] })}\r\n\r\n`).join('')
+      return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+    }
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }), { status: 200 })
   }
   return calls
 }
@@ -120,8 +128,10 @@ test('analyse: quick mode is one request even for long chats; falls back to anot
   mockFetch((body, n) => (n === 1 ? { status: 429 } : { title: 'quick' }))
   const origFetch = globalThis.fetch
   globalThis.fetch = (url, init) => { models.push(url.match(/models\/([^:]+)/)[1]); return origFetch(url, init) }
+  const progress = []
   const notes = []
-  const out = await analyse({ cfg: { provider: 'gemini', apiKey: 'k', shared: true }, chat: big, stats, chatType: 'Friend', tone: 'honest', onProgress: (p) => notes.push(p) })
+  const out = await analyse({ cfg: { provider: 'gemini', apiKey: 'k', shared: true }, chat: big, stats, chatType: 'Friend', tone: 'honest', onProgress: (p) => { notes.push(p); progress.push(p) } })
+  assert.ok(progress.some((p) => /thinking|words/.test(p.label || '')), 'streaming progress reported')
   assert.equal(out.report.title, 'quick')
   assert.equal(out.coverage.mode, 'sampled')
   assert.equal(models.length, 2)

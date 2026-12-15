@@ -56,7 +56,7 @@ export default function Upload({ onFiles, onSample, error, parsing, threads, onP
         </p>
       </section>
 
-      <section
+      <div
         className={`card drop fade-in ${drag ? 'drag' : ''} ${parsing ? 'busy' : ''}`}
         onDragOver={(e) => { e.preventDefault(); setDrag(true) }}
         onDragLeave={() => setDrag(false)}
@@ -79,15 +79,16 @@ export default function Upload({ onFiles, onSample, error, parsing, threads, onP
             <span className="muted">or tap to choose · WhatsApp .txt/.zip · Telegram/Instagram .json</span>
           </>
         )}
-        <input
-          ref={input}
-          type="file"
-          multiple
-          accept=".txt,.zip,.json,text/plain,application/zip,application/json"
-          hidden
-          onChange={(e) => { if (e.target.files?.length) onFiles(e.target.files); e.target.value = '' }}
-        />
-      </section>
+      </div>
+      <input
+        ref={input}
+        type="file"
+        multiple
+        accept=".txt,.zip,.json,text/plain,application/zip,application/json"
+        hidden
+        aria-label="Chat export file"
+        onChange={(e) => { if (e.target.files?.length) onFiles(e.target.files); e.target.value = '' }}
+      />
       {error && <p className="error center fade-in">{error}</p>}
 
       {threads && (
@@ -116,7 +117,7 @@ export default function Upload({ onFiles, onSample, error, parsing, threads, onP
         <h2>How to export your chat</h2>
         <div className="tabs scroll-x">
           {Object.entries(GUIDES).map(([k, g]) => (
-            <button key={k} className={guide === k ? 'active' : ''} onClick={() => setGuide(k)}>{g.label}</button>
+            <button key={k} className={guide === k ? 'active' : ''} aria-pressed={guide === k} onClick={() => setGuide(k)}>{g.label}</button>
           ))}
         </div>
         <ol className="steps">

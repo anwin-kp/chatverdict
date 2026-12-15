@@ -32,7 +32,7 @@ export default {
     if (!allowed.includes(origin)) return json(403, { error: { message: 'Origin not allowed' } }, h)
 
     const url = new URL(request.url)
-    const m = url.pathname.match(/^\/v1beta\/models\/(gemini-[\w.\-]+):generateContent$/)
+    const m = url.pathname.match(/^\/v1beta\/models\/(gemini-[\w.\-]+):(generateContent|streamGenerateContent)$/)
     if (!m) return json(404, { error: { message: 'Unknown path' } }, h)
 
     const len = Number(request.headers.get('Content-Length') || 0)
@@ -47,13 +47,14 @@ export default {
     recent.push(now)
     hits.set(ip, recent)
 
-    const upstream = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m[1]}:generateContent`, {
+    const qs = m[2] === 'streamGenerateContent' ? '?alt=sse' : ''
+    const upstream = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m[1]}:${m[2]}${qs}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
       body: request.body,
     })
     const out = new Headers(h)
-    out.set('Content-Type', 'application/json')
+    out.set('Content-Type', upstream.headers.get('Content-Type') || 'application/json')
     const ra = upstream.headers.get('Retry-After')
     if (ra) out.set('Retry-After', ra)
     return new Response(upstream.body, { status: upstream.status, headers: out })

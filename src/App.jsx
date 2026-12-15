@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { analyse, ask, CHAT_TYPES, TONES, PROVIDERS, SHARED, sharedAvailable } from './lib/ai.js'
+import { analyse, ask, LANGUAGES, CHAT_TYPES, TONES, PROVIDERS, SHARED, sharedAvailable } from './lib/ai.js'
 import { computeStats } from './lib/stats.js'
 import { verifyReport } from './lib/verify.js'
 import { readChatFiles, titleFromFileName } from './lib/loadFile.js'
@@ -68,6 +68,8 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false)
   const [chatType, setChatType] = useState(CHAT_TYPES[0])
   const [tone, setTone] = useState('honest')
+  const [language, setLanguage] = useState(() => { try { return localStorage.getItem('chatverdict.lang') || 'English' } catch { return 'English' } })
+  useEffect(() => { try { localStorage.setItem('chatverdict.lang', language) } catch { /* ignore */ } }, [language])
   const [focus, setFocus] = useState('')
   const [report, setReport] = useState(null)
   const [progress, setProgress] = useState(null)
@@ -185,14 +187,14 @@ export default function App() {
       lastRun.current = { source, alias, stats }
       const { report: raw, coverage, model } = await analyse({
         cfg,
-        chat: source, stats, chatType, tone, focus, deep,
+        chat: source, stats, chatType, tone, focus, deep, language,
         signal: ctrl.signal,
         onProgress: (p) => setProgress((old) => ({ ...old, ...p, note: p.note ?? (p.label ? '' : old?.note) })),
       })
       setProgress((o) => ({ ...o, pct: 95, label: 'Fact-checking quotes against your chat…', note: '' }))
       let r = verifyReport(raw, source.messages, source.participants)
       if (alias) r = deAnonymise(r, alias)
-      r._meta = { coverage, model: model || cfg.model || PROVIDERS[cfg.provider].defaultModel, provider: cfg.shared ? 'free shared key' : PROVIDERS[cfg.provider].label, tone, chatType, focus: focus.trim(), range: RANGES[range][0] }
+      r._meta = { coverage, model: model || cfg.model || PROVIDERS[cfg.provider].defaultModel, provider: cfg.shared ? 'free shared key' : PROVIDERS[cfg.provider].label, tone, chatType, language, focus: focus.trim(), range: RANGES[range][0] }
       setReport(r)
       if (historyOn) {
         setHistory(saveToHistory({
@@ -218,7 +220,7 @@ export default function App() {
     const cfg = makeCfg()
     if (!cfg) { setShowSettings(true); throw new Error('Add an API key first.') }
     const run = lastRun.current
-    const a = await ask({ cfg, chat: run.source, stats: run.stats, report, question, history: turns, tone })
+    const a = await ask({ cfg, chat: run.source, stats: run.stats, report, question, history: turns, tone, language })
     return run.alias ? deAnonymise(a, run.alias) : a
   }
 
@@ -309,7 +311,7 @@ export default function App() {
                 {Object.entries(RANGES)
                   .filter(([, [, d]]) => !Number.isFinite(d) || (data.stats.last - data.stats.first) / 864e5 > d * 1.2)
                   .map(([k, [label]]) => (
-                    <button key={k} className={range === k ? 'active' : ''} onClick={() => { setRange(k); setReport(null) }}>{label}</button>
+                    <button key={k} className={range === k ? 'active' : ''} aria-pressed={range === k} onClick={() => { setRange(k); setReport(null) }}>{label}</button>
                   ))}
               </div>
             )}
@@ -339,13 +341,19 @@ export default function App() {
                 Tone
                 <div className="seg">
                   {Object.keys(TONES).map((t) => (
-                    <button key={t} className={tone === t ? 'active' : ''} onClick={() => setTone(t)} type="button">
+                    <button key={t} className={tone === t ? 'active' : ''} aria-pressed={tone === t} onClick={() => setTone(t)} type="button">
                       {t === 'savage' ? '🔥 Savage' : t === 'honest' ? '🎯 Honest' : '🫶 Wholesome'}
                     </button>
                   ))}
                 </div>
               </div>
             </div>
+            <label>
+              Report language
+              <select value={language} onChange={(e) => setLanguage(e.target.value)}>
+                {Object.keys(LANGUAGES).map((l) => <option key={l}>{l}</option>)}
+              </select>
+            </label>
             <label>
               Anything specific you want to know? <span className="muted">(optional)</span>
               <input value={focus} onChange={(e) => setFocus(e.target.value)} maxLength={200}

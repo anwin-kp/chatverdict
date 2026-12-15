@@ -1,4 +1,3 @@
-import JSZip from 'jszip'
 import { fixMeta } from './parsers.js'
 
 // Reads an uploaded export into [{ name, text }]. Handles .txt, .json and .zip
@@ -8,6 +7,7 @@ export async function readChatFiles(fileList) {
   for (const file of fileList) {
     const lower = file.name.toLowerCase()
     if (lower.endsWith('.zip')) {
+      const { default: JSZip } = await import('jszip') // only loaded for .zip uploads
       const zip = await JSZip.loadAsync(file)
       const entries = Object.values(zip.files).filter((f) => !f.dir && !f.name.startsWith('__MACOSX'))
       const txt =

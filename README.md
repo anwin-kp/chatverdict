@@ -9,6 +9,8 @@ Free, open-source chat analyser. Upload a WhatsApp, Telegram or Instagram export
 - **Reply-o-meter & vibe over time**: how fast each person replies, and laughter/affection per month
 - **Compatibility score & texting style** in the AI report
 - **Installable app**: works offline. On Android, WhatsApp → Export chat → share straight to ChatVerdict
+- **Report language**: English, Manglish, Malayalam, Hinglish, Hindi, Tamil, Tanglish, Kannada, Telugu, Arabic, Spanish (quotes stay in their original language)
+- **Live progress**: Gemini responses stream in, so the progress bar shows the verdict actually being written
 - **Time ranges**: look at all time or just the last year, 6, 3 or 1 month
 - **Ask the Judge**: follow-up questions about the chat, answered from the messages and the numbers
 - **Share**: a 1080×1920 story card for Instagram/WhatsApp status, the full report as an image, text, Markdown or PDF
@@ -98,6 +100,10 @@ test/               node:test unit tests
 - iMessage export support
 - Group-chat awards (the ghost, the hype person, the night owl…)
 - Optional free tier via a Cloudflare Worker proxy holding your own Gemini key
+
+## Quality
+
+Lighthouse (mobile): Performance 100 · Accessibility 100 · Best practices 100 · SEO 100. The home, stats, settings and report screens show 0 axe-core accessibility violations.
 
 ## Security & privacy
 
