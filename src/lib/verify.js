@@ -120,7 +120,11 @@ export function normalizeReport(r) {
       .map((c) => ({ period: str(c.period, 60), summary: str(c.summary, 800), evidence: ev(c.evidence) })).slice(0, 8),
     people: arr(r.people).filter((p) => p && typeof p === 'object' && p.name)
       .map((p) => ({ name: str(p.name, 80), archetype: str(p.archetype, 60), verdict: str(p.verdict, 1200),
-        green_flags: strs(p.green_flags), red_flags: strs(p.red_flags), evidence: ev(p.evidence) })).slice(0, 12),
+        green_flags: strs(p.green_flags), red_flags: strs(p.red_flags), evidence: ev(p.evidence),
+        texting_style: str(p.texting_style, 80) })).slice(0, 12),
+    compatibility: r.compatibility && typeof r.compatibility === 'object' && Number.isFinite(Number(r.compatibility.score))
+      ? { score: Math.max(0, Math.min(100, Math.round(Number(r.compatibility.score)))), label: str(r.compatibility.label, 40), reason: str(r.compatibility.reason, 400) }
+      : null,
     awards: arr(r.awards).filter((a) => a && typeof a === 'object' && a.award)
       .map((a) => ({ award: str(a.award, 60), name: str(a.name, 80), reason: str(a.reason, 300) })).slice(0, 8),
     inside_jokes: strs(r.inside_jokes, 10),

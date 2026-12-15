@@ -83,6 +83,45 @@ export default function App() {
 
   useEffect(() => saveSettings(settings), [settings])
 
+  // "Install app" prompt (Android/desktop Chrome)
+  const [installEvt, setInstallEvt] = useState(null)
+  useEffect(() => {
+    const on = (e) => { e.preventDefault(); setInstallEvt(e) }
+    window.addEventListener('beforeinstallprompt', on)
+    window.addEventListener('appinstalled', () => setInstallEvt(null))
+    return () => window.removeEventListener('beforeinstallprompt', on)
+  }, [])
+  const install = async () => {
+    if (!installEvt) return
+    installEvt.prompt()
+    await installEvt.userChoice.catch(() => {})
+    setInstallEvt(null)
+  }
+
+  // A chat shared into the installed app (WhatsApp → Share → ChatVerdict)
+  useEffect(() => {
+    if (!new URLSearchParams(location.search).has('shared') || !('caches' in window)) return
+    window.history.replaceState(null, '', location.pathname)
+    ;(async () => {
+      try {
+        const cache = await caches.open('cv-share')
+        const keys = await cache.keys()
+        const files = []
+        for (const k of keys) {
+          const res = await cache.match(k)
+          const name = decodeURIComponent(res.headers.get('x-name') || 'chat.txt')
+          files.push(new File([await res.blob()], name, { type: res.headers.get('content-type') || '' }))
+          await cache.delete(k)
+        }
+        if (files.length) onFiles(files)
+        else setError('Nothing was shared. In WhatsApp: Export chat → Without media → share to ChatVerdict.')
+      } catch (e) {
+        setError('Could not open the shared chat: ' + e.message)
+      }
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   const load = async (files, name) => {
     setError(''); setReport(null); setParsing('Opening file…')
     try {
@@ -249,6 +288,7 @@ export default function App() {
           error={error}
           parsing={parsing}
           threads={threads}
+          onInstall={installEvt ? install : null}
           onPickThread={(t) => { setThreads(null); load(t.files, t.title) }}
         />
       )}

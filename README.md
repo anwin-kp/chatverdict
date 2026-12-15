@@ -5,6 +5,10 @@ Free, open-source chat analyser. Upload a WhatsApp, Telegram or Instagram export
 - **The numbers**: who texts more, who starts conversations, reply times, double texts, late-night texts, emojis, favourite words and a rough "effort score"
 - **What changed**: messages per month per person, and when you talk
 - **Signals & streaks**: laughs, affection, apologies, thank-yous, good mornings and good nights per person (English, Manglish and Hinglish spellings), best daily streak, longest silence and who broke it, and a weekday × hour heatmap
+- **Leaderboard**: awards worked out straight from the numbers (Chatterbox, Speed replier, Night owl, Says sorry most…). An award is only given for a clear lead
+- **Reply-o-meter & vibe over time**: how fast each person replies, and laughter/affection per month
+- **Compatibility score & texting style** in the AI report
+- **Installable app**: works offline. On Android, WhatsApp → Export chat → share straight to ChatVerdict
 - **Time ranges**: look at all time or just the last year, 6, 3 or 1 month
 - **Ask the Judge**: follow-up questions about the chat, answered from the messages and the numbers
 - **Share**: a 1080×1920 story card for Instagram/WhatsApp status, the full report as an image, text, Markdown or PDF

@@ -203,3 +203,27 @@ test('signals, streaks, silence, heatmap', () => {
   assert.equal(s.longestGap.brokenBy, 'A')
   assert.equal(s.heat.flat().reduce((a, b) => a + b, 0), 5)
 })
+
+test('reply buckets, vibe and stat awards', async () => {
+  const { statAwards } = await import('../src/lib/stats.js')
+  const lines = []
+  for (let d = 1; d <= 20; d++) {
+    lines.push(`${String(d).padStart(2, '0')}/03/2024, 23:58 - A: hey?? 😂 love it`)
+    lines.push(`${String(d).padStart(2, '0')}/03/2024, 23:59 - A: you there?`)
+    lines.push(`${String(d + 1).padStart(2, '0')}/03/2024, 01:30 - B: yeah sorry`)
+  }
+  const s = computeStats(parseAny([{ name: 'c.txt', text: lines.join('\n') }]))
+  const B = s.participants.find((p) => p.name === 'B')
+  assert.equal(B.replyBuckets.reduce((a, b) => a + b, 0), B.messages)
+  assert.equal(B.replyBuckets[3], 20) // 91 minutes → 30m-2h
+  assert.ok(s.vibe.length >= 1 && s.vibe[0].laughs > 0)
+  const awards = statAwards(s)
+  const by = Object.fromEntries(awards.map((a) => [a.id, a.name]))
+  // awards are capped and spread across people, so check the ones present are right
+  const expected = { chatter: 'A', speed: 'B', slow: 'A', sorry: 'B', laugh: 'A' }
+  for (const [id, who] of Object.entries(expected)) if (by[id]) assert.equal(by[id], who, id)
+  assert.ok(by.sorry && by.speed) // B's clear wins survive the cap
+  assert.ok(new Set(awards.map((a) => a.name)).size === 2)
+  assert.ok(awards.length <= 8)
+  assert.equal(by.laugh, 'A')
+})

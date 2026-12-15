@@ -40,6 +40,9 @@ const ShareCard = forwardRef(function ShareCard({ report: r, names, stats }, ref
               {winner && !/^tie$/i.test(winner) && <div className="story-avatar" style={{ background: color(winner) }}>{initial(winner)}</div>}
               <div className="story-winner" style={{ color: color(winner) }}>{clip(winner, 16)}</div>
             </div>
+            {r.compatibility && (
+              <div className="story-compat">{(r.people?.length || 0) > 2 ? 'Group chemistry' : 'Compatibility'} <b>{r.compatibility.score}%</b>{r.compatibility.label ? ` · ${clip(r.compatibility.label, 26)}` : ''}</div>
+            )}
             <div className="story-bar">
               {scores.map(([n, v]) => (
                 <div key={n} style={{ flex: v / total, background: color(n) }}><span>{v / total > 0.18 ? `${clip(n.split(' ')[0], 9)} ${v}` : v}</span></div>

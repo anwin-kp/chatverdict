@@ -118,9 +118,11 @@ const REPORT_SCHEMA = `{
       "verdict": "2-4 sentence honest take, specific to this chat",
       "green_flags": ["specific", "items"],
       "red_flags": ["specific", "items"],
+      "texting_style": "3-6 word description of how they text, e.g. Rapid-fire one-liners, lots of 😂",
       "evidence": ${EVIDENCE}
     }
   ],
+  "compatibility": { "score": <integer 0-100: how well these people click; for groups, overall group chemistry>, "label": "2-4 word label, e.g. Chaotic but loyal", "reason": "1-2 sentences grounded in the chat" },
   "awards": [{ "award": "e.g. Night Owl, Ghost, Hype Person", "name": "participant", "reason": "short, based on stats or moments" }],
   "inside_jokes": ["recurring jokes, nicknames or themes actually present"],
   "best_moment": { "quote": "exact words from one message (max 25 words)", "why": "why it's the best moment" },
@@ -136,7 +138,8 @@ function statsBlock(stats) {
         `- ${p.name}: ${p.messages} msgs (${Math.round(p.share * 100)}%), ${p.avgWords.toFixed(1)} words/msg, ` +
         `started ${p.initiations}/${stats.sessions} conversations (${Math.round(p.initiationShare * 100)}%), ` +
         `median reply ${formatDuration(p.medianReplyMs)}, ${p.doubleTexts} double-texts, ${p.questions} questions, ` +
-        `${p.lateNight} late-night msgs, ${p.emojis} emojis, ${p.media} media, ${p.deleted} deleted, effort index ${p.effort}/100`
+        `${p.lateNight} late-night msgs, ${p.emojis} emojis, ${p.media} media, ${p.deleted} deleted, effort index ${p.effort}/100` +
+        (p.replyBuckets ? `, replies within 5 min ${Math.round(((p.replyBuckets[0] + p.replyBuckets[1]) / Math.max(1, p.replyBuckets.reduce((a, b) => a + b, 0))) * 100)}%` : '')
     )
     .join('\n')
 

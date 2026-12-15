@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import ShareCard from './ShareCard.jsx'
+import Confetti from './Confetti.jsx'
 
 const COLORS = ['#ff6b9d', '#4fc3f7', '#ffd166', '#06d6a0', '#b388ff', '#ff9f43', '#90a4ae', '#f06292']
 const SITE = 'anwin-kp.github.io/chatverdict'
@@ -17,6 +18,7 @@ const initial = (name) => (Array.from(String(name || '?').trim())[0] || '?').toU
 function toMarkdown(r, title) {
   const L = []
   L.push(`# ${r.title || 'ChatVerdict'}${title ? ` — ${title}` : ''}`, '', `_${r.vibe || ''}_`, '')
+  if (r.compatibility) L.push(`**Compatibility: ${r.compatibility.score}%** — ${r.compatibility.label}. ${r.compatibility.reason}`, '')
   if (r.who_cares_more) {
     L.push('## Who cares more', `**${r.who_cares_more.winner}** (confidence: ${r.who_cares_more.confidence || 'n/a'})`, '')
     for (const [n, s] of Object.entries(r.who_cares_more.scores || {})) L.push(`- ${n}: ${s}`)
@@ -30,7 +32,7 @@ function toMarkdown(r, title) {
     L.push('')
   }
   for (const p of r.people || []) {
-    L.push(`## ${p.name} — ${p.archetype || ''}`, p.verdict || '')
+    L.push(`## ${p.name} — ${p.archetype || ''}`, p.texting_style ? `_Texting style: ${p.texting_style}_` : '', p.verdict || '')
     if (p.green_flags?.length) L.push(`🟢 ${p.green_flags.join(' · ')}`)
     if (p.red_flags?.length) L.push(`🚩 ${p.red_flags.join(' · ')}`)
     L.push('')
@@ -64,6 +66,22 @@ function Quotes({ items, color }) {
   )
 }
 
+function Gauge({ score, size = 96 }) {
+  const r = 40
+  const c = 2 * Math.PI * r
+  return (
+    <svg className="gauge" width={size} height={size} viewBox="0 0 100 100" role="img" aria-label={`Compatibility ${score}%`}>
+      <defs>
+        <linearGradient id="gg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#ff6b9d" /><stop offset="1" stopColor="#ffd166" /></linearGradient>
+      </defs>
+      <circle cx="50" cy="50" r={r} fill="none" stroke="rgba(255,255,255,.1)" strokeWidth="10" />
+      <circle cx="50" cy="50" r={r} fill="none" stroke="url(#gg)" strokeWidth="10" strokeLinecap="round"
+        strokeDasharray={`${(score / 100) * c} ${c}`} transform="rotate(-90 50 50)" className="gauge-arc" />
+      <text x="50" y="56" textAnchor="middle" className="gauge-text">{score}%</text>
+    </svg>
+  )
+}
+
 function Section({ icon, title, children, className = '' }) {
   return (
     <div className={`card rsec ${className}`}>
@@ -83,6 +101,16 @@ function ReportBody({ r, color, statEffort, meta }) {
         <div className="eyebrow">⚖️ The Judge's verdict</div>
         <h1>{r.title}</h1>
         {r.vibe && <p className="lead">{r.vibe}</p>}
+        {r.compatibility && (
+          <div className="compat">
+            <Gauge score={r.compatibility.score} />
+            <div className="compat-text">
+              <div className="label-sm">{(r.people?.length || 0) > 2 ? 'Group chemistry' : 'Compatibility'}</div>
+              <div className="compat-label">{r.compatibility.label}</div>
+              {r.compatibility.reason && <div className="muted small">{r.compatibility.reason}</div>}
+            </div>
+          </div>
+        )}
         {meta && <div className="hero-meta">{meta}</div>}
       </div>
 
@@ -140,6 +168,7 @@ function ReportBody({ r, color, statEffort, meta }) {
                 <div className="archetype" style={{ color: color(p.name) }}>{p.archetype}</div>
               </div>
             </div>
+            {p.texting_style && <div className="style-chip">💬 {p.texting_style}</div>}
             <p className="body">{p.verdict}</p>
             {(p.green_flags?.length > 0 || p.red_flags?.length > 0) && (
               <div className="flag-cols">
@@ -289,6 +318,7 @@ export default function ReportView({ report: r, stats, title }) {
         <span>{meta}</span>
       </div>
 
+      <Confetti />
       <div className="report-inner">
         <ReportBody r={r} color={color} statEffort={statEffort} meta={meta} />
       </div>

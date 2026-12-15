@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { formatDuration, SIGNALS } from '../lib/stats.js'
+import { formatDuration, SIGNALS, statAwards } from '../lib/stats.js'
 
 function CountUp({ value, decimals = 0 }) {
   const [v, setV] = useState(0)
@@ -16,6 +16,52 @@ function CountUp({ value, decimals = 0 }) {
     return () => cancelAnimationFrame(raf)
   }, [value])
   return <>{decimals ? v.toFixed(decimals) : Math.round(v).toLocaleString()}</>
+}
+
+const BUCKETS = ['< 1 min', '1–5 min', '5–30 min', '30m–2h', '2h +']
+const BUCKET_COLORS = ['#06d6a0', '#7ee0b5', '#ffd166', '#ff9f43', '#ff6b6b']
+
+function ReplyMeter({ people }) {
+  return (
+    <div className="replymeter">
+      {people.map((p) => {
+        const b = p.replyBuckets || []
+        const tot = b.reduce((a, c) => a + c, 0)
+        if (!tot) return null
+        return (
+          <div key={p.name} className="rm-row">
+            <span className="rm-name">{p.name.split(' ')[0]}</span>
+            <div className="split thin rm-bar">
+              {b.map((c, i) => <div key={i} className="split-seg" style={{ flex: c || 0.0001, background: BUCKET_COLORS[i] }} title={`${BUCKETS[i]}: ${c}`} />)}
+            </div>
+            <span className="rm-pct">{Math.round(((b[0] + b[1]) / tot) * 100)}% fast</span>
+          </div>
+        )
+      })}
+      <div className="rm-legend">{BUCKETS.map((l, i) => <span key={l}><i style={{ background: BUCKET_COLORS[i] }} />{l}</span>)}</div>
+    </div>
+  )
+}
+
+function VibeChart({ vibe }) {
+  const pts = vibe.filter((v) => v.n >= 10).slice(-24)
+  if (pts.length < 2) return null
+  const W = 600, H = 120, P = 6
+  const max = Math.max(0.05, ...pts.map((v) => Math.max(v.laughs, v.affection)))
+  const line = (k) => pts.map((v, i) => `${P + (i / (pts.length - 1)) * (W - 2 * P)},${H - P - (v[k] / max) * (H - 2 * P)}`).join(' ')
+  const area = (k) => `${P},${H - P} ${line(k)} ${W - P},${H - P}`
+  return (
+    <div className="vibe">
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label="Laughter and affection per month">
+        <polygon points={area('laughs')} fill="rgba(255,209,102,.15)" />
+        <polygon points={area('affection')} fill="rgba(255,107,157,.15)" />
+        <polyline points={line('laughs')} fill="none" stroke="#ffd166" strokeWidth="3" vectorEffect="non-scaling-stroke" />
+        <polyline points={line('affection')} fill="none" stroke="#ff6b9d" strokeWidth="3" vectorEffect="non-scaling-stroke" />
+      </svg>
+      <div className="vibe-axis"><span>{pts[0].month}</span><span>{pts[pts.length - 1].month}</span></div>
+      <div className="rm-legend"><span><i style={{ background: '#ffd166' }} />😂 laughter</span><span><i style={{ background: '#ff6b9d' }} />❤️ affection</span><span className="muted">% of messages per month</span></div>
+    </div>
+  )
 }
 
 function Heatmap({ heat }) {
@@ -95,6 +141,7 @@ export default function StatsView({ stats }) {
   const maxMonth = Math.max(...stats.monthly.map((m) => m.total), 1)
   const maxHour = Math.max(...stats.hourly, 1)
   const [showAll, setShowAll] = useState(false)
+  const awards = statAwards(stats)
   const months = stats.monthly.slice(-24)
 
   return (
@@ -126,6 +173,10 @@ export default function StatsView({ stats }) {
         <p className="muted small">First message after 6+ hours of silence.</p>
         <SplitBar items={people.map((p) => ({ name: p.name, value: p.initiations }))} />
 
+        <h3>Reply-o-meter</h3>
+        <p className="muted small">How quickly each person replies.</p>
+        <ReplyMeter people={people} />
+
         <div className={`metrics ${showAll ? '' : 'clipped'}`}>
           <Metric label="Typical reply time" people={people} get={(p) => p.medianReplyMs} fmt={formatDuration} hint="Median time to reply, ignoring gaps over a day" />
           <Metric label="Double texts" people={people} get={(p) => p.doubleTexts} hint="Texting again after 20+ minutes with no reply" />
@@ -152,21 +203,47 @@ export default function StatsView({ stats }) {
         </div>
       </section>
 
+      {awards.length > 0 && (
+        <section className="card fade-in">
+          <h2>🏅 Leaderboard</h2>
+          <p className="muted small">Straight from the numbers — no AI involved.</p>
+          <div className="lb">
+            {awards.map((a) => (
+              <div className="lb-item" key={a.id}>
+                <span className="lb-icon">{a.icon}</span>
+                <div>
+                  <div className="lb-title">{a.title}</div>
+                  <div className="lb-name" style={{ color: COLORS[Math.max(0, people.findIndex((p) => p.name === a.name)) % COLORS.length] }}>{a.name}</div>
+                  <div className="muted small">{a.value}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       <section className="card fade-in">
         <h2>What changed over time</h2>
         <div className="months">
-          {months.map((m) => (
+          {months.map((m, mi) => (
             <div className="month" key={m.month} title={`${m.month}: ${m.total} messages`}>
               <div className="month-bar" style={{ height: `${(m.total / maxMonth) * 100}%` }}>
                 {people.map((p, i) => (
                   <div key={p.name} style={{ flex: m[p.name] || 0, background: COLORS[i % COLORS.length] }} />
                 ))}
               </div>
-              <span className="month-label">{m.month.slice(2).replace('-', '/')}</span>
+              <span className="month-label">{mi % Math.ceil(months.length / 8) === 0 || mi === months.length - 1 ? m.month.slice(2).replace('-', '/') : ''}</span>
             </div>
           ))}
         </div>
         {stats.monthly.length > 24 && <p className="muted small">Showing the last 24 months.</p>}
+
+        {stats.vibe && stats.vibe.filter((v) => v.n >= 10).length >= 2 && (
+          <>
+            <h3>Vibe over time</h3>
+            <VibeChart vibe={stats.vibe} />
+          </>
+        )}
 
         {stats.periods?.length > 1 && (
           <>

@@ -35,7 +35,7 @@ const GUIDES = {
   },
 }
 
-export default function Upload({ onFiles, onSample, error, parsing, threads, onPickThread }) {
+export default function Upload({ onFiles, onSample, error, parsing, threads, onPickThread, onInstall }) {
   const input = useRef(null)
   const [drag, setDrag] = useState(false)
   const [guide, setGuide] = useState('android')
@@ -104,9 +104,13 @@ export default function Upload({ onFiles, onSample, error, parsing, threads, onP
         </section>
       )}
 
-      <div className="center">
+      <div className="center row-btns">
         <button className="ghost" onClick={onSample} disabled={!!parsing}>✨ Try it with a demo chat</button>
+        {onInstall && <button className="ghost" onClick={onInstall}>📲 Install app</button>}
       </div>
+      {onInstall && (
+        <p className="muted small center">Install it, then in WhatsApp tap <b>Export chat → Without media → ChatVerdict</b> — no file hunting.</p>
+      )}
 
       <section className="card fade-in">
         <h2>How to export your chat</h2>

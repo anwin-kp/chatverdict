@@ -42,6 +42,7 @@ export function computeStats({ messages, participants }) {
       name: p, messages: 0, words: 0, media: 0, deleted: 0, emojis: 0, questions: 0,
       lateNight: 0, initiations: 0, doubleTexts: 0, lastWord: 0, replyTimes: [],
       signals: Object.fromEntries(Object.keys(SIGNALS).map((k) => [k, 0])),
+      replyBuckets: [0, 0, 0, 0, 0], // <1m, 1-5m, 5-30m, 30m-2h, 2h+
       longest: '', emojiCount: {}, wordCount: {},
     }
   }
@@ -51,6 +52,7 @@ export function computeStats({ messages, participants }) {
   let longestGap = null
   const weekday = Array(7).fill(0)
   const monthly = {} // month -> { person: count }
+  const warm = {} // month -> { laughs, affection, n }
   const daily = {}
   let sessions = 0
 
@@ -80,7 +82,12 @@ export function computeStats({ messages, participants }) {
       const words = m.text.split(/\s+/).filter(Boolean)
       p.words += words.length
       if (m.text.includes('?')) p.questions++
-      for (const k in SIGNALS) if (SIGNALS[k].re.test(m.text)) p.signals[k]++
+      for (const k in SIGNALS) {
+        if (SIGNALS[k].re.test(m.text)) {
+          p.signals[k]++
+          if (k === 'laughs' || k === 'affection') { warm[mk] ??= { laughs: 0, affection: 0 }; warm[mk][k]++ }
+        }
+      }
       if (m.text.length > p.longest.length) p.longest = m.text
       for (const e of m.text.match(EMOJI_RE) || []) {
         p.emojis++
@@ -102,7 +109,10 @@ export function computeStats({ messages, participants }) {
 
     if (prev) {
       const gap = m.ts - prev.ts
-      if (prev.sender !== m.sender && gap <= MAX_REPLY) p.replyTimes.push(gap)
+      if (prev.sender !== m.sender && gap <= MAX_REPLY) {
+        p.replyTimes.push(gap)
+        p.replyBuckets[gap < 6e4 ? 0 : gap < 3e5 ? 1 : gap < 18e5 ? 2 : gap < 72e5 ? 3 : 4]++
+      }
       if (prev.sender === m.sender && gap >= DOUBLE_TEXT_GAP && gap <= SESSION_GAP) p.doubleTexts++
     }
   }
@@ -131,6 +141,7 @@ export function computeStats({ messages, participants }) {
       topEmojis: top(p.emojiCount, 5),
       topWords: top(p.wordCount, 8),
       signals: p.signals,
+      replyBuckets: p.replyBuckets,
     }
   })
 
@@ -183,6 +194,11 @@ export function computeStats({ messages, participants }) {
     hourly,
     weekday,
     monthly: months.map((m) => ({ month: m, ...monthly[m], total: Object.values(monthly[m]).reduce((a, b) => a + b, 0) })),
+    // warmth = % of messages that contain laughter or affection, per month
+    vibe: months.map((m) => {
+      const n = Object.values(monthly[m]).reduce((a, b) => a + b, 0)
+      return { month: m, n, laughs: (warm[m]?.laughs || 0) / n, affection: (warm[m]?.affection || 0) / n }
+    }),
     topEmojis: top(allEmoji, 8),
   }
 }
@@ -241,4 +257,46 @@ export function formatDuration(ms) {
   if (s < 3600) return `${Math.round(s / 60)}m`
   if (s < 86400) return `${(s / 3600).toFixed(1)}h`
   return `${(s / 86400).toFixed(1)}d`
+}
+
+// Deterministic awards from the numbers — no AI needed. Only awarded when there is a clear winner.
+export function statAwards(stats) {
+  const ps = stats.participants.filter((p) => p.messages >= Math.max(5, stats.total * 0.02))
+  if (ps.length < 2) return []
+  const out = []
+  const give = (id, icon, title, get, fmt, { low = false, min = 1 } = {}) => {
+    const vals = ps.map((p) => ({ p, v: get(p) })).filter((x) => x.v != null && Number.isFinite(x.v))
+    if (vals.length < 2) return
+    vals.sort((a, b) => (low ? a.v - b.v : b.v - a.v))
+    const [a, b] = vals
+    if (!low && a.v < min) return
+    // only a clear winner: at least 8% ahead of the runner-up
+    const gap = low ? (b.v - a.v) / Math.max(b.v, 1e-9) : (a.v - b.v) / Math.max(a.v, 1e-9)
+    if (gap < 0.08) return
+    out.push({ id, icon, title, name: a.p.name, value: fmt(a.v, a.p), gap })
+  }
+  const per100 = (p, k) => (p.signals?.[k] || 0) / Math.max(1, p.messages) * 100
+  give('chatter', '🗣️', 'Chatterbox', (p) => p.messages, (v) => `${v.toLocaleString()} messages`)
+  give('starter', '🚀', 'Conversation starter', (p) => p.initiations, (v) => `started ${v} chats`)
+  give('speed', '⚡', 'Speed replier', (p) => p.medianReplyMs, (v) => `replies in ${formatDuration(v)}`, { low: true })
+  give('slow', '🐢', 'Takes their time', (p) => p.medianReplyMs, (v) => `replies in ${formatDuration(v)}`)
+  give('owl', '🦉', 'Night owl', (p) => p.lateNight, (v) => `${v} texts after midnight`, { min: 3 })
+  give('double', '📨', 'Double texter', (p) => p.doubleTexts, (v) => `${v} double texts`, { min: 3 })
+  give('essay', '📜', 'Essay writer', (p) => p.avgWords, (v) => `${v.toFixed(1)} words/msg`)
+  give('emoji', '🎨', 'Emoji artist', (p) => p.emojis / Math.max(1, p.messages) * 100, (v, p) => `${p.emojis.toLocaleString()} emojis`, { min: 2 })
+  give('laugh', '😂', 'Easiest to make laugh', (p) => per100(p, 'laughs'), (v, p) => `${p.signals.laughs} laughs`, { min: 1 })
+  give('sweet', '🥰', 'Sweetheart', (p) => per100(p, 'affection'), (v, p) => `${p.signals.affection} affectionate texts`, { min: 0.5 })
+  give('sorry', '🙏', 'Says sorry most', (p) => p.signals?.sorry || 0, (v) => `${v} sorrys`, { min: 2 })
+  give('curious', '❓', 'Most curious', (p) => p.questions, (v) => `${v} questions`, { min: 3 })
+  give('last', '🎤', 'Gets the last word', (p) => p.lastWord, (v) => `${v} times`, { min: 3 })
+  give('deleted', '🫣', 'Delete button user', (p) => p.deleted, (v) => `${v} deleted`, { min: 3 })
+
+  // Spread awards across people (round-robin by biggest lead) and keep the list short
+  const byName = {}
+  for (const a of out.sort((x, y) => y.gap - x.gap)) (byName[a.name] ??= []).push(a)
+  const lists = Object.values(byName)
+  const picked = []
+  for (let i = 0; picked.length < 8 && lists.some((l) => l[i]); i++)
+    for (const l of lists) if (l[i] && picked.length < 8) picked.push(l[i])
+  return picked
 }
