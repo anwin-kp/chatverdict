@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { PROVIDERS, listModels } from '../lib/ai.js'
+import { PROVIDERS, listModels, sharedAvailable } from '../lib/ai.js'
 
 export default function Settings({ settings, onChange, onClose }) {
   const [models, setModels] = useState([])
@@ -31,6 +31,10 @@ export default function Settings({ settings, onChange, onClose }) {
           <h2>AI settings</h2>
           <button className="ghost" onClick={onClose}>✕</button>
         </div>
+
+        {sharedAvailable() && (
+          <div className="note small">✨ ChatVerdict works without a key using a free shared key. Add your own below if the shared one is busy — your key always takes priority.</div>
+        )}
 
         <label>
           Provider

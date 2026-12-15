@@ -38,6 +38,15 @@ export const PROVIDERS = {
 
 // How much transcript (in characters) each provider gets in one request.
 // ~4 chars per token; kept well under context limits and free-tier per-minute caps.
+// Optional built-in access so visitors don't need their own key.
+// Set at build time from GitHub: secret GEMINI_API_KEY and/or variable PROXY_URL.
+export const SHARED = {
+  proxyUrl: import.meta.env?.VITE_SHARED_PROXY_URL || '',
+  apiKey: import.meta.env?.VITE_SHARED_GEMINI_KEY || '',
+  model: import.meta.env?.VITE_SHARED_MODEL || 'gemini-flash-latest',
+}
+export const sharedAvailable = () => !!(SHARED.proxyUrl || SHARED.apiKey)
+
 export const CONTEXT_CHARS = {
   gemini: 500_000,
   anthropic: 400_000,
@@ -224,14 +233,16 @@ function friendlyError(status, msg) {
   return `Provider error ${status}: ${msg}`
 }
 
-async function rawCall({ provider, apiKey, model, baseUrl }, { system, user }, signal, json = true) {
+async function rawCall({ provider, apiKey, model, baseUrl, proxyUrl }, { system, user }, signal, json = true) {
   model = model || PROVIDERS[provider].defaultModel
-  if (!apiKey && provider !== 'custom') throw new Error('Add your API key in Settings first.')
+  if (!apiKey && !proxyUrl && provider !== 'custom') throw new Error('Add your API key in Settings first.')
 
   if (provider === 'gemini') {
     const data = await post(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-      { 'x-goog-api-key': apiKey },
+      proxyUrl
+        ? `${proxyUrl.replace(/\/+$/, '')}/v1beta/models/${encodeURIComponent(model)}:generateContent`
+        : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      proxyUrl ? {} : { 'x-goog-api-key': apiKey },
       {
         systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: 'user', parts: [{ text: user }] }],
@@ -276,6 +287,8 @@ async function call(cfg, prompt, { signal, onWait } = {}) {
       return await rawCall(cfg, prompt, signal)
     } catch (e) {
       const retryable = e instanceof ProviderError && (e.status === 429 || e.status >= 500 || e.status === 0)
+      if (retryable && attempt >= delays.length && cfg.shared && e.status === 429)
+        throw new Error('The free shared key is busy right now (too many people using it). Try again in a few minutes, or add your own free Gemini key in Settings for no waiting.')
       if (!retryable || attempt >= delays.length) throw e
       const wait = Math.min(60000, Math.max(delays[attempt], (e.retryAfter || 0) * 1000))
       onWait?.(wait)
@@ -343,7 +356,8 @@ async function pool(items, limit, fn) {
 export async function analyse({ cfg, chat, stats, chatType, tone, focus, signal, onProgress }) {
   const lines = chat.messages.map(toLine)
   const totalChars = lines.reduce((s, l) => s + l.length + 1, 0)
-  const budget = CONTEXT_CHARS[cfg.provider] || 40_000
+  // The shared free key has tighter per-minute limits, so it gets a smaller budget
+  const budget = cfg.shared ? 300_000 : CONTEXT_CHARS[cfg.provider] || 40_000
   const system = systemPrompt({ tone, chatType })
   const header = `${focus ? `The user especially wants to know: ${focus}\n\n` : ''}${statsBlock(stats)}`
   const wait = (ms) => onProgress?.({ note: `Rate limited — retrying in ${Math.round(ms / 1000)}s…` })
@@ -357,7 +371,7 @@ export async function analyse({ cfg, chat, stats, chatType, tone, focus, signal,
   // Map: summarise each part
   const partSize = Math.min(budget * 0.85, 180_000)
   const chunks = chunkLines(lines, partSize)
-  const concurrency = cfg.provider === 'gemini' || cfg.provider === 'openrouter' ? 2 : 3
+  const concurrency = cfg.shared ? 1 : cfg.provider === 'gemini' || cfg.provider === 'openrouter' ? 2 : 3
   let done = 0
   onProgress?.({ step: 'notes', pct: 10, label: `Long chat — reading it in ${chunks.length} parts…` })
   const notes = await pool(chunks, concurrency, async (chunk, i) => {

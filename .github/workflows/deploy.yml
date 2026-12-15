@@ -30,6 +30,10 @@ jobs:
           # Serves from https://<user>.github.io/<repo>/
           # Change to "/" if you use a custom domain.
           BASE_PATH: /${{ github.event.repository.name }}/
+          # Optional free mode for visitors without a key (see README):
+          VITE_SHARED_GEMINI_KEY: ${{ secrets.GEMINI_API_KEY }}
+          VITE_SHARED_PROXY_URL: ${{ vars.PROXY_URL }}
+          VITE_SHARED_MODEL: ${{ vars.GEMINI_MODEL }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

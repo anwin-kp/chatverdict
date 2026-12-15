@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { analyse, CHAT_TYPES, TONES, PROVIDERS } from './lib/ai.js'
+import { analyse, CHAT_TYPES, TONES, PROVIDERS, SHARED, sharedAvailable } from './lib/ai.js'
 import { computeStats } from './lib/stats.js'
 import { verifyReport } from './lib/verify.js'
 import { readChatFiles, titleFromFileName } from './lib/loadFile.js'
@@ -95,7 +95,11 @@ export default function App() {
 
   const generate = async () => {
     const provider = settings.provider
-    if (!settings.keys[provider] && provider !== 'custom') { setShowSettings(true); return }
+    const own = !!settings.keys[provider] || provider === 'custom'
+    if (!own && !sharedAvailable()) { setShowSettings(true); return }
+    const cfg = own
+      ? { provider, apiKey: settings.keys[provider], model: settings.models[provider], baseUrl: settings.baseUrl }
+      : { provider: 'gemini', apiKey: SHARED.apiKey, proxyUrl: SHARED.proxyUrl, model: SHARED.model, shared: true }
     const ctrl = new AbortController()
     abortRef.current = ctrl
     setError('')
@@ -106,7 +110,7 @@ export default function App() {
       if (settings.anonymise) ({ chat: source, alias } = anonymise(data.chat))
       const stats = alias ? computeStats(source) : data.stats
       const { report: raw, coverage } = await analyse({
-        cfg: { provider, apiKey: settings.keys[provider], model: settings.models[provider], baseUrl: settings.baseUrl },
+        cfg,
         chat: source, stats, chatType, tone, focus,
         signal: ctrl.signal,
         onProgress: (p) => setProgress((old) => ({ ...old, ...p, note: p.note ?? (p.label ? '' : old?.note) })),
@@ -114,7 +118,7 @@ export default function App() {
       setProgress((o) => ({ ...o, pct: 95, label: 'Fact-checking quotes against your chat…', note: '' }))
       let r = verifyReport(raw, source.messages, source.participants)
       if (alias) r = deAnonymise(r, alias)
-      r._meta = { coverage, model: settings.models[provider] || PROVIDERS[provider].defaultModel, provider: PROVIDERS[provider].label, tone, chatType }
+      r._meta = { coverage, model: cfg.model || PROVIDERS[cfg.provider].defaultModel, provider: cfg.shared ? 'free shared key' : PROVIDERS[cfg.provider].label, tone, chatType }
       setReport(r)
       setTimeout(() => document.getElementById('report')?.scrollIntoView({ behavior: 'smooth' }), 80)
     } catch (e) {
@@ -131,14 +135,15 @@ export default function App() {
   }
 
   const stats = data?.stats
-  const keyReady = !!settings.keys[settings.provider] || settings.provider === 'custom'
+  const ownKey = !!settings.keys[settings.provider] || settings.provider === 'custom'
+  const keyReady = ownKey || sharedAvailable()
 
   return (
     <div className="app">
       <header className="topbar">
         <button className="brand" onClick={reset}><span className="logo">⚖️</span> ChatVerdict</button>
         <button className={`ghost pill ${keyReady ? 'ok' : ''}`} onClick={() => setShowSettings(true)}>
-          {keyReady ? `● ${PROVIDERS[settings.provider].label}` : '🔑 Add API key'}
+          {ownKey ? `● ${PROVIDERS[settings.provider].label}` : keyReady ? '✨ Free mode' : '🔑 Add API key'}
         </button>
       </header>
 
@@ -168,6 +173,9 @@ export default function App() {
 
           <section className="card fade-in" id="verdict-form">
             <h2>Get the verdict</h2>
+            {!ownKey && keyReady && (
+              <p className="note small">✨ Free mode — no key needed. Busy times may be slower; <button className="link" onClick={() => setShowSettings(true)}>add your own free key</button> for no limits.</p>
+            )}
             <p className="muted small">
               The Judge reads the <b>whole</b> chat (long chats are read in parts), sticks to the real numbers above, and every quote is fact-checked against your messages.
             </p>
