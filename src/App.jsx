@@ -192,7 +192,7 @@ export default function App() {
       setProgress((o) => ({ ...o, pct: 95, label: 'Fact-checking quotes against your chat…', note: '' }))
       let r = verifyReport(raw, source.messages, source.participants)
       if (alias) r = deAnonymise(r, alias)
-      r._meta = { coverage, model: model || cfg.model || PROVIDERS[cfg.provider].defaultModel, provider: cfg.shared ? 'free shared key' : PROVIDERS[cfg.provider].label, tone, chatType, range: RANGES[range][0] }
+      r._meta = { coverage, model: model || cfg.model || PROVIDERS[cfg.provider].defaultModel, provider: cfg.shared ? 'free shared key' : PROVIDERS[cfg.provider].label, tone, chatType, focus: focus.trim(), range: RANGES[range][0] }
       setReport(r)
       if (historyOn) {
         setHistory(saveToHistory({

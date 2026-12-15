@@ -13,11 +13,16 @@ const AWARD_ICONS = [
   [/question|curious/i, '❓'], [/food|hungry|eat/i, '🍕'], [/drama|chaos/i, '🎭'], [/plan|organi/i, '🗓️'],
 ]
 const awardIcon = (a) => (AWARD_ICONS.find(([re]) => re.test(`${a.award} ${a.reason}`)) || [, '🏆'])[1]
+const WHO_TITLE = {
+  Crush: 'Who’s more into it?', Situationship: 'Who’s more invested?', Work: 'Who carries the team?', Classmate: 'Who carries the group project?',
+  Family: 'Who keeps the family together?', Parent: 'Who keeps in touch more?', 'Friend group': 'Who holds the group together?', Ex: 'Who held on longer?',
+}
 const initial = (name) => (Array.from(String(name || '?').trim())[0] || '?').toUpperCase()
 
 function toMarkdown(r, title) {
   const L = []
   L.push(`# ${r.title || 'ChatVerdict'}${title ? ` — ${title}` : ''}`, '', `_${r.vibe || ''}_`, '')
+  if (r.answer) L.push(`## You asked: ${r._meta?.focus || ''}`, r.answer, '')
   if (r.compatibility) L.push(`**Compatibility: ${r.compatibility.score}%** — ${r.compatibility.label}. ${r.compatibility.reason}`, '')
   if (r.who_cares_more) {
     L.push('## Who cares more', `**${r.who_cares_more.winner}** (confidence: ${r.who_cares_more.confidence || 'n/a'})`, '')
@@ -26,15 +31,31 @@ function toMarkdown(r, title) {
     for (const e of r.who_cares_more.evidence || []) L.push(`> "${e.quote}" — ${e.sender}${e.date ? `, ${e.date}` : ''}`)
     L.push('')
   }
+  if (r.insights?.length) {
+    L.push('## What we noticed')
+    for (const i of r.insights) L.push(`- ${i.emoji} ${i.text}`)
+    L.push('')
+  }
+  if (r.special?.items?.length) {
+    L.push(`## ${r.special.title}`)
+    for (const i of r.special.items) L.push(`- **${i.label}**${i.name ? ` (${i.name})` : ''}: ${i.value || ''}${i.score != null ? ` — ${i.score}/100` : ''}${i.detail ? `. ${i.detail}` : ''}`)
+    if (r.special.advice) L.push('', `💡 ${r.special.advice}`)
+    L.push('')
+  }
   if (r.what_changed?.length) {
     L.push('## What changed')
-    for (const c of r.what_changed) L.push(`- **${c.period}** — ${c.summary}`)
+    for (const c of r.what_changed) L.push(`- **${c.era ? `${c.era} (${c.period})` : c.period}** — ${c.summary}`)
     L.push('')
   }
   for (const p of r.people || []) {
-    L.push(`## ${p.name} — ${p.archetype || ''}`, p.texting_style ? `_Texting style: ${p.texting_style}_` : '', p.verdict || '')
+    L.push(`## ${p.name} — ${p.archetype || ''}`, p.one_liner ? `> ${p.one_liner}` : '', p.texting_style ? `_Texting style: ${p.texting_style}_` : '', p.verdict || '')
     if (p.green_flags?.length) L.push(`🟢 ${p.green_flags.join(' · ')}`)
     if (p.red_flags?.length) L.push(`🚩 ${p.red_flags.join(' · ')}`)
+    L.push('')
+  }
+  if (r.most_likely_to?.length) {
+    L.push('## Most likely to…')
+    for (const m of r.most_likely_to) L.push(`- **${m.name}**: ${m.thing}`)
     L.push('')
   }
   if (r.awards?.length) {
@@ -91,8 +112,38 @@ function Section({ icon, title, children, className = '' }) {
   )
 }
 
+function Meter({ score, color }) {
+  return (
+    <div className="meter"><div className="meter-fill grow" style={{ width: `${score}%`, background: color || 'linear-gradient(90deg, #ff6b9d, #ffd166)' }} /><span>{score}</span></div>
+  )
+}
+
+function Special({ sp, color }) {
+  if (!sp?.items?.length) return null
+  const signal = (l) => (/green/i.test(l) ? 'green' : /red/i.test(l) ? 'red' : /mixed/i.test(l) ? 'mixed' : '')
+  return (
+    <Section icon="🔎" title={sp.title} className="pop-in special">
+      <div className="sp-items">
+        {sp.items.map((i, k) => (
+          <div key={k} className={`sp-item ${signal(i.label)}`}>
+            <div className="sp-head">
+              <span className="sp-label">{i.label}</span>
+              {i.name && <span className="sp-name" style={{ color: color(i.name) }}>{i.name}</span>}
+            </div>
+            {i.value && <div className="sp-value">{i.value}</div>}
+            {i.score != null && <Meter score={i.score} color={i.name ? color(i.name) : null} />}
+            {i.detail && <div className="sp-detail">{i.detail}</div>}
+          </div>
+        ))}
+      </div>
+      {sp.advice && <div className="sp-advice">💡 {sp.advice}</div>}
+    </Section>
+  )
+}
+
 // The report content. Rendered on screen and again, off-screen, as a high-res poster.
 function ReportBody({ r, color, statEffort, meta }) {
+  const chatType = r._meta?.chatType
   const scores = Object.entries(r.who_cares_more?.scores || {}).sort((a, b) => b[1] - a[1])
   const total = scores.reduce((s, [, v]) => s + (Number(v) || 0), 0) || 1
   return (
@@ -114,8 +165,15 @@ function ReportBody({ r, color, statEffort, meta }) {
         {meta && <div className="hero-meta">{meta}</div>}
       </div>
 
+      {r.answer && (
+        <Section icon="🎯" title="You asked" className="pop-in answer">
+          {r._meta?.focus && <div className="asked">“{r._meta.focus}”</div>}
+          <p className="body big-answer">{r.answer}</p>
+        </Section>
+      )}
+
       {r.who_cares_more && (
-        <Section icon="💘" title="Who cares more?" className="pop-in">
+        <Section icon="💘" title={WHO_TITLE[chatType] || 'Who cares more?'} className="pop-in">
           <div className="winner-row">
             <div className="winner-avatar" style={{ background: color(r.who_cares_more.winner) }}>{initial(r.who_cares_more.winner)}</div>
             <div className="winner" style={{ color: color(r.who_cares_more.winner) }}>{r.who_cares_more.winner}</div>
@@ -144,12 +202,24 @@ function ReportBody({ r, color, statEffort, meta }) {
         </Section>
       )}
 
+      {r.insights?.length > 0 && (
+        <Section icon="💡" title="What we noticed" className="pop-in">
+          <div className="insights">
+            {r.insights.map((x, i) => (
+              <div className="insight" key={i}><span className="ins-emoji">{x.emoji}</span><span>{x.text}</span></div>
+            ))}
+          </div>
+        </Section>
+      )}
+
+      <Special sp={r.special} color={color} />
+
       {r.what_changed?.length > 0 && (
-        <Section icon="📈" title="What changed" className="pop-in">
+        <Section icon="📈" title="The eras" className="pop-in">
           <ol className="timeline">
             {r.what_changed.map((c, i) => (
               <li key={i}>
-                <b>{c.period}</b>
+                {c.era ? <><b className="era">{c.era}</b> <span className="muted small">{c.period}</span></> : <b>{c.period}</b>}
                 <p>{c.summary}</p>
                 <Quotes items={c.evidence?.slice(0, 1)} color={color} />
               </li>
@@ -168,6 +238,7 @@ function ReportBody({ r, color, statEffort, meta }) {
                 <div className="archetype" style={{ color: color(p.name) }}>{p.archetype}</div>
               </div>
             </div>
+            {p.one_liner && <div className="one-liner">“{p.one_liner}”</div>}
             {p.texting_style && <div className="style-chip">💬 {p.texting_style}</div>}
             <p className="body">{p.verdict}</p>
             {(p.green_flags?.length > 0 || p.red_flags?.length > 0) && (
@@ -184,6 +255,19 @@ function ReportBody({ r, color, statEffort, meta }) {
           </div>
         ))}
       </div>
+
+      {r.most_likely_to?.length > 0 && (
+        <Section icon="🔮" title="Most likely to…" className="pop-in">
+          <div className="mlt">
+            {r.most_likely_to.map((m, i) => (
+              <div className="mlt-item" key={i}>
+                <div className="avatar sm" style={{ background: color(m.name) }}>{initial(m.name)}</div>
+                <div><b style={{ color: color(m.name) }}>{m.name}</b><div>{m.thing}</div></div>
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
 
       {r.awards?.length > 0 && (
         <Section icon="🏆" title="Awards" className="pop-in">

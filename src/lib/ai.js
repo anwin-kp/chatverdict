@@ -64,9 +64,33 @@ export const CHAT_TYPES = [
 ]
 
 export const TONES = {
-  savage: 'Savage roast: brutally funny, sharp, teasing — but never cruel about looks, identity or anything someone cannot change.',
-  honest: 'Honest friend: witty and direct, calls things out kindly, balanced praise and critique.',
-  wholesome: 'Wholesome: warm, affectionate, celebrates the bond, gentle jokes only.',
+  savage: `SAVAGE ROAST. You are a stand-up comedian roasting this chat at a comedy club. Every section should land a joke: exaggeration, callbacks to real moments, punchy comparisons ("replies slower than a government office"). Archetypes and one-liners should sting (in a fun way) and be quotable. Still be fair to the numbers. Never punch at looks, identity, health, family tragedy or anything someone can't change — roast the texting, not the person.`,
+  honest: `HONEST BEST FRIEND. Witty, direct and observant, like the friend who tells you the truth over chai. Mix real insight with light humour; call out red flags plainly but kindly, and give credit where it's due. Insight first, jokes second.`,
+  wholesome: `WHOLESOME. Warm, affectionate and celebratory, like a friend's toast at a wedding. Find the sweet patterns and the care in small things; red flags become gentle "growth areas"; jokes are soft and loving. Make the people in the chat feel seen.`,
+}
+
+// Each chat type gets its own special section, rendered generically by the UI.
+export const TYPE_SPECIAL = {
+  Friend: { title: 'Friendship check-up', ask: 'items: "Friendship level" (score 0-100 + label like "Would help you move"), "Who reaches out more", "Your shared language" (inside jokes/topics), "Is it growing or fading?" (with numbers). advice: one fun way to level up the friendship.' },
+  'Best friend': { title: 'Best-friend certification', ask: 'items: "BFF score" (score 0-100), "Ride-or-die moment" (real moment), "Who shows up for whom", "Core memory" (real moment), "Friendship era right now". advice: one thing to do together based on what they talk about.' },
+  'Friend group': { title: 'Group roles', ask: 'items: one per active member (name set) with label = their role in the group (e.g. "The Mom Friend", "Chaos Agent", "Silent Lurker", "Plan Maker", "Meme Supplier") and detail = why, from stats or moments. advice: what this group needs (a trip, a call, more of someone).' },
+  Relationship: { title: 'Relationship health', ask: 'items: "Love language" for each person (name set, from how they actually text), "How fights go" (who starts, who repairs, with evidence; say "no real fights" if none), "Effort balance" (score 0-100 = how balanced, 100 = equal), "Sweetest habit". advice: one specific, kind suggestion grounded in the chat.' },
+  Crush: { title: 'Are they into it?', ask: 'items: "Interest meter" for each person (name set, score 0-100 from initiations, reply speed, questions, effort, flirting), then 3-4 signals with label "Green signal" / "Mixed signal" / "Red signal" and detail = the evidence. Be honest if it looks one-sided. advice: one respectful, confident next move (never manipulation or games).' },
+  Situationship: { title: 'What even is this?', ask: 'items: "Who is more invested" (name + score 0-100), 2-3 "Mixed signal" items with evidence, "Label readiness" (score 0-100 = how ready this is for a defined relationship), "Where it is heading". advice: one honest, kind suggestion (e.g. have the talk).' },
+  'Long distance': { title: 'Distance report', ask: 'items: "Consistency score" (score 0-100), "Good morning / good night ritual" (from the signal counts), "Who bridges the gap" (name), "Visit energy" (any visits planned/talked about), "Hardest stretch" (from the longest silence or a dip). advice: one idea to feel closer, from their own interests.' },
+  Ex: { title: 'The post-mortem', ask: 'items: "When it started fading" (period + numbers), "What went wrong" (2-3 patterns, fair to both, with evidence), "What was actually good", "Closure score" (score 0-100 = how settled things feel now). advice: one healthy, kind takeaway for moving forward. Never encourage pressuring or contacting someone who pulled away.' },
+  Sibling: { title: 'Sibling dynamics', ask: 'items: "Who is the favourite child energy" (name, playful), "Teasing level" (score 0-100), "Who checks in", "Most sibling moment" (real moment). advice: one fun sibling thing to do.' },
+  Parent: { title: 'Family report card', ask: 'items: "Care score" (score 0-100), "Most parent message" (real moment), "Who calls / checks in more" (name), "Generation gap moments" (real). advice: one warm suggestion.' },
+  Family: { title: 'Family roles', ask: 'items: one per active member (name set) with label = family role (e.g. "Good Morning Forwarder", "The Organiser", "Silent Reader", "Family Comedian") and detail = why. advice: one way to bring the family closer.' },
+  Classmate: { title: 'Study buddy report', ask: 'items: "Who saves whom before deadlines" (name), "Asks vs answers" (who asks more questions), "Friends beyond class?" (score 0-100), "Panic level near exams/deadlines". advice: one tip for working together.' },
+  Roommate: { title: 'Flat-share audit', ask: 'items: "Chore & bill drama level" (score 0-100), "Who organises" (name), "Most roommate message" (real moment), "Friends or just flatmates?" (score 0-100). advice: one practical house-peace tip.' },
+  Work: { title: 'Team performance review', ask: 'items: "MVP" (name + why), "Who drives decisions" (name), "Responsiveness" for each person (name set, score 0-100), "Could have been an email" (a real thread that dragged). advice: one tip for working better together. Keep it professional-funny.' },
+  Other: { title: 'The dynamic', ask: 'items: 3-4 items that best describe this specific relationship (decide what fits from the chat), each with evidence; scores where meaningful. advice: one useful takeaway.' },
+}
+
+const WHO_FOR_TYPE = {
+  Crush: 'who is more into it', Situationship: 'who is more invested', Work: 'who carries the team', Classmate: 'who carries the group project',
+  Family: 'who keeps the family together', Parent: 'who keeps in touch more', 'Friend group': 'who holds the group together', Ex: 'who held on longer',
 }
 
 const TYPE_FOCUS = {
@@ -98,18 +122,20 @@ const fmtDate = localDate
 
 const EVIDENCE = `[{ "quote": "exact words copied from ONE message", "sender": "name" }]`
 
-const REPORT_SCHEMA = `{
+const reportSchema = (chatType, focus) => `{${focus ? `
+  "answer": "direct 2-4 sentence answer to the user's question, using the evidence (this is what they care about most)",` : ''}
   "title": "punchy 3-8 word title for this chat",
   "vibe": "one-sentence summary of the dynamic",
   "who_cares_more": {
     "winner": "exact participant name, or \\"Tie\\"",
     "scores": { "<participant name>": <integer 0-100; all scores sum to 100> },
     "confidence": "low | medium | high",
-    "explanation": "3-5 sentences citing specific numbers and moments",
+    "explanation": "3-5 sentences answering ${WHO_FOR_TYPE[chatType] || 'who cares more'}, citing specific numbers and moments",
     "evidence": ${EVIDENCE}
   },
+  "insights": [{ "emoji": "one emoji", "text": "a non-obvious, specific observation with a number or moment (e.g. 'Replies get 3x longer after 11pm')" }],
   "what_changed": [
-    { "period": "e.g. Jan–Mar 2024", "summary": "dynamic in this phase, with numbers", "evidence": ${EVIDENCE} }
+    { "era": "fun name for this phase, e.g. 'The Hoodie Era', 'The Dry Spell'", "period": "e.g. Jan–Mar 2024", "summary": "dynamic in this phase, with numbers", "evidence": ${EVIDENCE} }
   ],
   "people": [
     {
@@ -119,10 +145,17 @@ const REPORT_SCHEMA = `{
       "green_flags": ["specific", "items"],
       "red_flags": ["specific", "items"],
       "texting_style": "3-6 word description of how they text, e.g. Rapid-fire one-liners, lots of 😂",
+      "one_liner": "one quotable line about this person in the chosen tone (max 18 words)",
       "evidence": ${EVIDENCE}
     }
   ],
   "compatibility": { "score": <integer 0-100: how well these people click; for groups, overall group chemistry>, "label": "2-4 word label, e.g. Chaotic but loyal", "reason": "1-2 sentences grounded in the chat" },
+  "special": {
+    "title": "${(TYPE_SPECIAL[chatType] || TYPE_SPECIAL.Other).title}",
+    "items": [{ "label": "short label", "name": "participant name if this item is about one person, else omit", "score": <optional integer 0-100>, "value": "short answer (max 8 words)", "detail": "1-2 sentences of evidence" }],
+    "advice": "one line"
+  },
+  "most_likely_to": [{ "name": "participant", "thing": "funny 'most likely to…' ending based on real behaviour, e.g. 'reply to a 2-day-old message with just lol'" }],
   "awards": [{ "award": "e.g. Night Owl, Ghost, Hype Person", "name": "participant", "reason": "short, based on stats or moments" }],
   "inside_jokes": ["recurring jokes, nicknames or themes actually present"],
   "best_moment": { "quote": "exact words from one message (max 25 words)", "why": "why it's the best moment" },
@@ -177,11 +210,20 @@ ${periods}
 ${extra}`
 }
 
-function systemPrompt({ tone, chatType }) {
+function systemPrompt({ tone, chatType, focus }) {
+  const special = TYPE_SPECIAL[chatType] || TYPE_SPECIAL.Other
   return `You are "The Judge", narrator of ChatVerdict — an app that reads a chat export and delivers an entertaining but ACCURATE verdict on the people in it.
 
 Tone: ${TONES[tone] || TONES.honest}
 Chat type: ${chatType}. ${TYPE_FOCUS[chatType] || ''}
+Special section "${special.title}": ${special.ask}
+
+Make it FUN and INSIGHTFUL:
+- Write like a sharp human, not a report generator. Specific beats generic: name the real moment, the real number, the real phrase.
+- Archetypes, eras, one-liners and "most likely to" should be funny enough to screenshot — and true to this chat.
+- "insights": 3-5 observations the user wouldn't notice themselves (patterns by time of day, who changes after a silence, who mirrors whom, what topics light them up). Each needs a number or a real moment.
+- Give 3-5 "most_likely_to" and 3-5 "awards". Avoid repeating the same joke across sections.${focus ? `
+- The user asked a specific question. Answer it directly in "answer", honestly, with evidence. If the chat can't tell, say what it does show.` : ''}
 
 Accuracy rules (most important):
 - The stats were computed from the full chat and are facts. Never contradict them. Cite real numbers.
@@ -200,7 +242,7 @@ Safety rules:
 Language: write the report in English. If the chat is in Malayalam, Hindi, Manglish etc., understand it fully and keep quotes in the original.
 
 Return ONLY valid JSON (no markdown fences) matching:
-${REPORT_SCHEMA}`
+${reportSchema(chatType, focus)}`
 }
 
 function notesPrompt(chunk, i, n, chatType) {
@@ -486,7 +528,7 @@ export async function analyse({ cfg, chat, stats, chatType, tone, focus, signal,
   }
   const lines = compactLines(chat.messages)
   const totalChars = lines.reduce((s, l) => s + l.length + 1, 0)
-  const system = systemPrompt({ tone, chatType })
+  const system = systemPrompt({ tone, chatType, focus })
   const header = `${focus ? `The user especially wants to know: ${focus}\n\n` : ''}${statsBlock(stats)}`
   const wait = (ms, note) => onProgress?.({ note: note || `Busy — retrying in ${Math.round(ms / 1000)}s…` })
   const quickBudget = cfg.shared ? QUICK_CHARS.shared : QUICK_CHARS[cfg.provider] || 40_000

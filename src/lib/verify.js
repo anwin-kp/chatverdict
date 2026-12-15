@@ -108,6 +108,19 @@ export function normalizeReport(r) {
   if (Array.isArray(scores)) scores = Object.fromEntries(scores.map((x) => [x?.name, x?.score]))
   return {
     title: str(r.title, 120) || 'The Verdict',
+    answer: str(r.answer, 1200),
+    insights: arr(r.insights).map((x) => (typeof x === 'string' ? { emoji: '💡', text: x } : x))
+      .filter((x) => x && typeof x === 'object' && x.text).map((x) => ({ emoji: str(x.emoji, 8) || '💡', text: str(x.text, 300) })).slice(0, 6),
+    special: r.special && typeof r.special === 'object' ? {
+      title: str(r.special.title, 60),
+      items: arr(r.special.items).filter((i) => i && typeof i === 'object' && (i.label || i.value)).map((i) => ({
+        label: str(i.label, 60), name: str(i.name, 80), value: str(i.value, 120), detail: str(i.detail, 500),
+        score: Number.isFinite(Number(i.score)) && i.score !== '' && i.score != null ? Math.max(0, Math.min(100, Math.round(Number(i.score)))) : null,
+      })).slice(0, 10),
+      advice: str(r.special.advice, 400),
+    } : null,
+    most_likely_to: arr(r.most_likely_to).filter((x) => x && typeof x === 'object' && x.thing)
+      .map((x) => ({ name: str(x.name, 80), thing: str(x.thing, 200).replace(/^most likely to\s*/i, '') })).slice(0, 6),
     vibe: str(r.vibe, 400),
     who_cares_more: w && {
       winner: str(w.winner, 80),
@@ -117,11 +130,11 @@ export function normalizeReport(r) {
       evidence: ev(w.evidence),
     },
     what_changed: arr(r.what_changed).filter((c) => c && typeof c === 'object')
-      .map((c) => ({ period: str(c.period, 60), summary: str(c.summary, 800), evidence: ev(c.evidence) })).slice(0, 8),
+      .map((c) => ({ era: str(c.era, 60), period: str(c.period, 60), summary: str(c.summary, 800), evidence: ev(c.evidence) })).slice(0, 8),
     people: arr(r.people).filter((p) => p && typeof p === 'object' && p.name)
       .map((p) => ({ name: str(p.name, 80), archetype: str(p.archetype, 60), verdict: str(p.verdict, 1200),
         green_flags: strs(p.green_flags), red_flags: strs(p.red_flags), evidence: ev(p.evidence),
-        texting_style: str(p.texting_style, 80) })).slice(0, 12),
+        texting_style: str(p.texting_style, 80), one_liner: str(p.one_liner, 200) })).slice(0, 12),
     compatibility: r.compatibility && typeof r.compatibility === 'object' && Number.isFinite(Number(r.compatibility.score))
       ? { score: Math.max(0, Math.min(100, Math.round(Number(r.compatibility.score)))), label: str(r.compatibility.label, 40), reason: str(r.compatibility.reason, 400) }
       : null,
@@ -173,6 +186,8 @@ export function verifyReport(report, messages, participants) {
   }
   for (const p of report.people || []) p.name = canon(p.name)
   for (const a of report.awards || []) a.name = canon(a.name)
+  for (const m of report.most_likely_to || []) m.name = canon(m.name)
+  for (const i of report.special?.items || []) if (i.name) i.name = canon(i.name)
   if (report.who_cares_more) {
     const w = report.who_cares_more
     if (w.winner && !/^tie$/i.test(w.winner)) w.winner = canon(w.winner)

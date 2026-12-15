@@ -227,3 +227,36 @@ test('reply buckets, vibe and stat awards', async () => {
   assert.ok(awards.length <= 8)
   assert.equal(by.laugh, 'A')
 })
+
+test('prompt adapts to chat type, tone and question; new fields normalize', async () => {
+  const { normalizeReport } = await import('../src/lib/verify.js')
+  const calls = mockFetch(() => ({ title: 't' }))
+  const stats = computeStats(chat)
+  await analyse({ cfg: { provider: 'gemini', apiKey: 'k' }, chat, stats, chatType: 'Crush', tone: 'savage', focus: 'does he like me?' })
+  const sys = calls[0].body.systemInstruction.parts[0].text
+  assert.match(sys, /Are they into it\?/)
+  assert.match(sys, /SAVAGE ROAST/)
+  assert.match(sys, /"answer"/)
+  assert.match(sys, /who is more into it/)
+  calls.length = 0
+  await analyse({ cfg: { provider: 'gemini', apiKey: 'k' }, chat, stats, chatType: 'Work', tone: 'wholesome' })
+  const sys2 = calls[0].body.systemInstruction.parts[0].text
+  assert.match(sys2, /Team performance review/)
+  assert.match(sys2, /WHOLESOME/)
+  assert.doesNotMatch(sys2, /"answer"/)
+
+  const r = normalizeReport({
+    answer: 'Yes.', insights: ['plain string', { emoji: '🌙', text: 'night texts' }],
+    special: { title: 'X', items: [{ label: 'Interest', name: 'A', score: '140' }, { value: 'v' }, null], advice: 'go' },
+    most_likely_to: [{ name: 'A', thing: 'Most likely to reply late' }],
+    what_changed: [{ era: 'The Era', period: 'Jan' }],
+    people: [{ name: 'A', one_liner: 'zing' }],
+  })
+  assert.equal(r.answer, 'Yes.')
+  assert.equal(r.insights.length, 2)
+  assert.equal(r.special.items[0].score, 100)
+  assert.equal(r.special.items[1].score, null)
+  assert.equal(r.most_likely_to[0].thing, 'reply late')
+  assert.equal(r.what_changed[0].era, 'The Era')
+  assert.equal(r.people[0].one_liner, 'zing')
+})
