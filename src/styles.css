@@ -456,3 +456,14 @@ mark.q { background: #3a2a4f; color: #ffe1ee; border-radius: 4px; padding: 0 3px
 .poster .rate, .poster .rate-people { display: none !important; }
 .poster .trial-row > span { font-size: 15px; } .poster .trial-row.charge b { font-size: 24px; } .poster .receipt { font-size: 17px; }
 @media print { .rate, .rate-people { display: none !important; } .trial { border-color: #cbbfe0; } .moment { background: #f4f0fa; } }
+
+.errbox { text-align: left; }
+.errbox.center { text-align: center; }
+.err-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.errbox.center .err-actions { justify-content: center; }
+.err-actions .small-btn { margin: 0; color: #ffd6d6; border-color: #6b2a35; }
+.err-detail { margin-top: 8px; font-size: .78rem; color: #e7aeb6; }
+.err-detail summary { cursor: pointer; }
+.err-detail div { margin-top: 4px; word-break: break-word; }
+.inline { flex-wrap: wrap; }
+.inline input { min-width: 180px; }

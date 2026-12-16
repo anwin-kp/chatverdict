@@ -325,7 +325,48 @@ const sleep = (ms, signal) =>
   })
 
 class ProviderError extends Error {
-  constructor(msg, status, retryAfter, raw = '') { super(msg); this.status = status; this.retryAfter = retryAfter; this.raw = raw }
+  constructor(msg, status, retryAfter, raw = '', kind = '') { super(msg); this.status = status; this.retryAfter = retryAfter; this.raw = raw; this.kind = kind; this.detail = raw }
+}
+
+// Errors shown to the user: a short friendly message, optional raw detail, and suggested actions
+// ('retry' | 'ownKey' | 'settings' | 'shorter' | 'quick').
+export class AppError extends Error {
+  constructor(message, { detail = '', actions = [] } = {}) { super(message); this.detail = detail; this.actions = actions }
+}
+
+// Reads a provider error response (Gemini, OpenAI-compatible, Anthropic) and works out what
+// actually went wrong. Gemini hides the useful part (per-day vs per-minute, "limit: 0") in details.
+export function classifyError(status, data, headers) {
+  const err = (Array.isArray(data) ? data[0]?.error : data?.error) || data || {}
+  const msg = String(err.message || data?.message || '').trim()
+  const details = Array.isArray(err.details) ? err.details : []
+  const violations = details.flatMap((d) => d.violations || [])
+  const quotaIds = violations.map((v) => `${v.quotaId || ''} ${v.quotaMetric || ''}`).join(' ')
+  const reason = details.map((d) => d.reason || '').join(' ') + ' ' + (err.status || '') + ' ' + (err.type || '') + ' ' + (err.code || '')
+  const retryInfo = details.find((d) => d.retryDelay)?.retryDelay
+  const retryAfter =
+    Number(headers?.get?.('retry-after')) ||
+    (retryInfo ? parseFloat(retryInfo) : 0) ||
+    Number((msg.match(/retry in ([\d.]+)s/i) || [])[1]) || 0
+  let kind = 'other'
+  if (status === 429 || /RESOURCE_EXHAUSTED|rate.?limit/i.test(reason)) {
+    if (violations.some((v) => String(v.quotaValue) === '0') || /limit: 0\b/.test(msg)) kind = 'nofree'
+    else if (/insufficient_quota|billing|credit/i.test(reason + msg) && !/check your plan and billing/i.test(msg)) kind = 'billing'
+    else if (/PerDay|per_day|daily|RPD/i.test(quotaIds + msg)) kind = 'day'
+    else if (/PerMinute|per_minute|RPM|TPM/i.test(quotaIds + msg)) kind = 'minute'
+    else kind = retryAfter && retryAfter > 90 ? 'day' : 'minute'
+  } else if (/API_KEY_INVALID|api key not valid|invalid.?api.?key|incorrect api key|authentication/i.test(reason + msg) || status === 401) kind = 'auth'
+  else if (/location is not supported|not available in your country|region/i.test(msg)) kind = 'region'
+  else if (status === 402) kind = 'billing'
+  else if (status === 403) kind = 'forbidden'
+  else if (status === 404) kind = 'missing'
+  else if (status === 413 || /too long|context length|maximum context|too many tokens|payload size|exceeds the maximum/i.test(msg)) kind = 'toolong'
+  else if (status >= 500 || status === 529 || /overloaded|unavailable/i.test(msg)) kind = 'overloaded'
+  // keep Google's text short: drop the trailing "For more information…" link
+  const short = msg.replace(/\s*For more information.*$/is, '').replace(/\s+/g, ' ').slice(0, 220)
+  const v = violations[0]
+  const which = v ? ` [${/PerDay/i.test(v.quotaId || '') ? 'daily' : /PerMinute/i.test(v.quotaId || '') ? 'per-minute' : 'quota'} limit${v.quotaValue ? `: ${v.quotaValue}` : ''}${v.quotaDimensions?.model ? `, ${v.quotaDimensions.model}` : ''}]` : ''
+  return { kind, retryAfter, raw: (short || `HTTP ${status}`) + which }
 }
 
 async function post(url, headers, body, signal) {
@@ -334,37 +375,38 @@ async function post(url, headers, body, signal) {
     res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), signal })
   } catch (e) {
     if (e.name === 'AbortError') throw e
-    throw new ProviderError(`Network error reaching the provider (${e.message}). Check your connection or endpoint URL.`, 0)
+    throw new ProviderError(navigator?.onLine === false ? 'You\'re offline — reconnect and try again.' : 'Couldn\'t reach the AI service. Check your connection (or the endpoint URL in Settings).', 0, 0, String(e.message || e), 'network')
   }
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) {
-    const msg = data?.error?.message || data?.message || res.statusText
-    const ra = Number(res.headers.get('retry-after')) || Number((msg.match(/retry in ([\d.]+)s/i) || [])[1]) || 0
-    throw new ProviderError(friendlyError(res.status, msg), res.status, ra, msg)
-  }
+  if (!res.ok) throw providerError(res, data)
   return data
 }
 
-function friendlyError(status, msg) {
-  if (status === 400 && /api key/i.test(msg)) return 'That API key was rejected. Check it in Settings.'
-  if (status === 401 || status === 403) return `The provider refused the key (${status}). Check the key and that this model is enabled for it. (${msg})`
-  if (status === 404) return `Model not found (${msg}). Open Settings → Load models and pick one from the list.`
-  if (status === 429) return `Rate limit hit — free tiers allow only a few requests per minute. Wait a minute and try again. (${msg})`
-  if (status === 413 || /too long|context length|maximum context|too many tokens/i.test(msg))
-    return 'The chat is too long for this model. Pick a model with a larger context (e.g. Gemini Flash).'
-  return `Provider error ${status}: ${msg}`
+function providerError(res, data) {
+  const { kind, retryAfter, raw } = classifyError(res.status, data, res.headers)
+  return new ProviderError(friendlyError(kind, res.status), res.status, retryAfter, raw, kind)
+}
+
+function friendlyError(kind, status) {
+  return {
+    auth: 'That API key didn\'t work — it may be mistyped, deleted or expired. Check it in Settings.',
+    forbidden: 'The key isn\'t allowed to do this — it may be restricted to another website or the Gemini API isn\'t enabled for it.',
+    region: 'Google doesn\'t offer this model in your region from this key. Try another provider in Settings.',
+    missing: 'That model isn\'t available any more. Pick another one in Settings → Check key & load models.',
+    toolong: 'This chat is too long for one request. Pick a shorter time range (e.g. Last 6 months) and try again.',
+    overloaded: 'The AI is overloaded right now. Give it a few seconds and try again.',
+    billing: 'This key has no credit left. Top it up, or switch to a free Gemini key in Settings.',
+    day: 'This model\'s free requests for today are used up.',
+    minute: 'Too many requests this minute on the free tier.',
+    nofree: 'This model isn\'t included in the free tier for this key.',
+  }[kind] || `The AI service returned an error (${status}).`
 }
 
 // Streams a Gemini response (SSE) so the UI can show real progress. Returns the same shape as a
 // non-streamed response: { candidates: [{ content: { parts }, finishReason }], promptFeedback }.
 async function streamGemini(url, headers, body, signal, onChars) {
   const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), signal })
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}))
-    const msg = data?.error?.message || data?.[0]?.error?.message || res.statusText
-    const ra = Number(res.headers.get('retry-after')) || Number((msg.match(/retry in ([\d.]+)s/i) || [])[1]) || 0
-    throw new ProviderError(friendlyError(res.status, msg), res.status, ra, msg)
-  }
+  if (!res.ok) throw providerError(res, await res.json().catch(() => ({})))
   if (!res.body?.getReader) return res.json()
   const reader = res.body.getReader()
   const dec = new TextDecoder()
@@ -373,7 +415,14 @@ async function streamGemini(url, headers, body, signal, onChars) {
   let finishReason
   let promptFeedback
   for (;;) {
-    const { value, done } = await reader.read()
+    let chunk
+    try {
+      chunk = await reader.read()
+    } catch (e) {
+      if (e.name === 'AbortError') throw e
+      throw new ProviderError('The connection dropped while the verdict was being written.', 0, 0, String(e.message || e), 'network')
+    }
+    const { value, done } = chunk
     if (done) break
     buf += dec.decode(value, { stream: true })
     let i
@@ -396,7 +445,7 @@ async function streamGemini(url, headers, body, signal, onChars) {
 
 async function rawCall({ provider, apiKey, model, baseUrl, proxyUrl }, { system, user }, signal, json = true, onChars) {
   model = model || PROVIDERS[provider].defaultModel
-  if (!apiKey && !proxyUrl && provider !== 'custom') throw new Error('Add your API key in Settings first.')
+  if (!apiKey && !proxyUrl && provider !== 'custom') throw new AppError('Add an API key in Settings first.', { actions: ['settings'] })
 
   if (provider === 'gemini') {
     const base = proxyUrl ? `${proxyUrl.replace(/\/+$/, '')}/v1beta` : 'https://generativelanguage.googleapis.com/v1beta'
@@ -419,7 +468,7 @@ async function rawCall({ provider, apiKey, model, baseUrl, proxyUrl }, { system,
     data ??= await post(`${base}/models/${encodeURIComponent(model)}:generateContent`, headers, body, signal)
     const cand = data?.candidates?.[0]
     if (!cand && data?.promptFeedback?.blockReason)
-      throw new Error(`Gemini blocked this chat (${data.promptFeedback.blockReason}). Try another provider.`)
+      throw new AppError('Google\'s safety filter refused to read this chat. Try another provider (OpenRouter or Claude) in Settings.', { detail: `Gemini said: ${data.promptFeedback.blockReason}`, actions: ['settings'] })
     const text = cand?.content?.parts?.filter((p) => !p.thought).map((p) => p.text || '').join('') || ''
     const why = cand?.finishReason
     if (!text && why && why !== 'STOP')
@@ -427,7 +476,7 @@ async function rawCall({ provider, apiKey, model, baseUrl, proxyUrl }, { system,
         /SAFETY|PROHIBITED|BLOCK/i.test(why)
           ? 'Gemini refused this chat because of its content filters. Try another provider (e.g. OpenRouter or Claude) in Settings.'
           : `Gemini returned an empty answer (${why}). Try again.`,
-        /SAFETY|PROHIBITED|BLOCK/i.test(why) ? 422 : 502, 0, why)
+        /SAFETY|PROHIBITED|BLOCK/i.test(why) ? 422 : 502, 0, why, /SAFETY|PROHIBITED|BLOCK/i.test(why) ? 'blocked' : 'overloaded')
     return text
   }
 
@@ -445,7 +494,7 @@ async function rawCall({ provider, apiKey, model, baseUrl, proxyUrl }, { system,
     provider === 'openai' ? 'https://api.openai.com/v1'
     : provider === 'openrouter' ? 'https://openrouter.ai/api/v1'
     : (baseUrl || '').replace(/\/+$/, '')
-  if (!base) throw new Error('Set the base URL for your custom endpoint in Settings.')
+  if (!base) throw new AppError('Set the base URL for your custom endpoint in Settings.', { actions: ['settings'] })
   const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : {}
   if (provider === 'openrouter') { headers['X-Title'] = 'ChatVerdict'; headers['HTTP-Referer'] = location.origin }
   const body = { model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }
@@ -533,68 +582,83 @@ async function prepareGemini(cfg, signal) {
 const MAX_TOTAL_WAIT = 45_000 // never sit in a retry queue for more than ~45s overall
 
 // Retries rate limits and server hiccups: switch model first, short backoff second.
+// Every failure ends as an AppError with a clear message, Google's raw reason and next steps.
 async function call(cfg, prompt, { signal, onWait, json = true, onChars } = {}) {
   cfg._waited ??= 0
-  cfg._dead ??= new Map() // model -> 'day' | 'minute' | 'missing'
+  cfg._dead ??= new Map() // model -> 'day' | 'minute' | 'missing' | 'nofree' | 'overloaded'
+  if (typeof navigator !== 'undefined' && navigator.onLine === false)
+    throw new AppError('You\'re offline — reconnect and try again.', { actions: ['retry'] })
   const delays = [3000, 8000, 15000]
   for (let attempt = 0; ; attempt++) {
     try {
       return await rawCall(cfg, prompt, signal, json, onChars)
     } catch (e) {
       if (!(e instanceof ProviderError)) throw e
-      const limited = e.status === 429
-      const dailyQuota = limited && /per.?day|perday|daily|RPD/i.test(e.raw)
-      const missing = e.status === 404
+      const k = e.kind
+      if (k === 'day' || k === 'minute') cfg._sawLimit = true
+      cfg._lastRaw = e.raw || cfg._lastRaw
 
-      if (limited) cfg._sawLimit = true
-      const reason = String(e.raw || '').replace(/\s+/g, ' ').slice(0, 160)
-
-      // Gemini: try another model (each has its own free quota; retired ones are skipped)
-      if (cfg.provider === 'gemini' && cfg.fallbacks && (limited || missing)) {
-        cfg._dead.set(cfg.model, dailyQuota ? 'day' : missing ? 'missing' : 'minute')
-        if (dailyQuota) markExhausted(cfg.model)
+      // Gemini: hop to another live model — each has its own free quota
+      const hop = ['day', 'minute', 'missing', 'nofree', 'overloaded'].includes(k)
+      if (cfg.provider === 'gemini' && cfg.fallbacks && hop) {
+        cfg._dead.set(cfg.model, k)
+        if (k === 'day' || k === 'nofree') markExhausted(cfg.model)
         const next = cfg.fallbacks.find((m) => !cfg._dead.has(m))
         if (next) {
+          const why = { day: 'daily limit reached', minute: 'busy this minute', missing: 'retired', nofree: 'not in the free tier', overloaded: 'overloaded' }[k]
+          onWait?.(0, `That model is ${why} — switching to ${next}…`)
           cfg.model = next
-          onWait?.(0, missing ? `That model was retired — switching to ${next}…` : dailyQuota ? `Daily limit reached on that model — switching to ${next}…` : `Busy — switching to ${next}…`)
           continue
         }
-        // Every model tried. If some were only per-minute limited, wait once and retry them.
-        const minuteOnly = [...cfg._dead].filter(([, why]) => why === 'minute').map(([m]) => m)
+        // every model tried: if some were only busy this minute / overloaded, wait once and retry them
+        const soft = [...cfg._dead].filter(([, why]) => why === 'minute' || why === 'overloaded').map(([m]) => m)
         const wait = Math.min(30_000, Math.max(12_000, (e.retryAfter || 0) * 1000))
-        if (minuteOnly.length && !cfg._minuteRetried && cfg._waited + wait <= MAX_TOTAL_WAIT) {
-          cfg._minuteRetried = true
+        if (soft.length && !cfg._softRetried && cfg._waited + wait <= MAX_TOTAL_WAIT) {
+          cfg._softRetried = true
           cfg._waited += wait
-          onWait?.(wait, `Free limit is per minute — waiting ${Math.round(wait / 1000)}s and trying again…`)
+          onWait?.(wait, `Free tier is busy — waiting ${Math.round(wait / 1000)}s, then trying again…`)
           await sleep(wait, signal)
-          for (const m of minuteOnly) cfg._dead.delete(m)
-          cfg.model = minuteOnly[0]
+          for (const m of soft) cfg._dead.delete(m)
+          cfg.model = soft[0]
           continue
         }
-        if (cfg._sawLimit) {
-          const daily = [...cfg._dead].every(([, why]) => why !== 'minute')
-          throw new Error((cfg.shared
-            ? daily
-              ? 'The free shared key has used up today\'s free requests on every model. It resets at 1:30 pm India time (midnight in California). Add your own free Gemini key in Settings to keep going now.'
-              : 'The free shared key is busy (too many requests this minute). Try again in a minute, or add your own free Gemini key in Settings.'
-            : 'This key has hit Google\'s free limit on every model. Try again later or use another key/provider.') + (reason ? ` (Google said: ${reason})` : ''))
-        }
-        if (missing) throw new Error('None of the Gemini models available to this key worked. Open Settings → Check key & load models and pick one.')
+        throw exhaustedError(cfg)
       }
 
-      const retryable = limited || e.status >= 500 || e.status === 0
+      // Other providers (or Gemini errors that switching won't fix)
+      const retryable = k === 'minute' || k === 'overloaded' || k === 'network'
       const wait = Math.min(20_000, Math.max(delays[attempt] || 0, (e.retryAfter || 0) * 1000))
-      if (!retryable || dailyQuota || attempt >= delays.length || cfg._waited + wait > MAX_TOTAL_WAIT) {
-        if (limited && cfg.shared)
-          throw new Error('The free shared key has hit Google\'s limit for now. Try again in a few minutes, or add your own free Gemini key in Settings (takes 1 minute) for instant results.')
-        if (dailyQuota) throw new Error('This key has used up its free requests for today. Try again tomorrow or use another key/provider.')
-        throw e
+      if (retryable && attempt < delays.length && cfg._waited + wait <= MAX_TOTAL_WAIT) {
+        cfg._waited += wait
+        onWait?.(wait)
+        await sleep(wait, signal)
+        continue
       }
-      cfg._waited += wait
-      onWait?.(wait)
-      await sleep(wait, signal)
+      throw toAppError(e, cfg)
     }
   }
+}
+
+function exhaustedError(cfg) {
+  const kinds = [...cfg._dead.values()]
+  const allDaily = kinds.length && kinds.every((k) => k === 'day' || k === 'nofree' || k === 'missing')
+  const detail = cfg._lastRaw ? `Google said: ${cfg._lastRaw}` : ''
+  if (cfg.shared) {
+    return allDaily
+      ? new AppError('Free mode has used up today\'s free AI requests. It resets at 1:30 pm India time (midnight in California) — or add your own free Gemini key to keep going right now (takes a minute).', { detail, actions: ['ownKey'] })
+      : new AppError('Free mode is busy right now — lots of people are using the shared key. Try again in a minute, or add your own free Gemini key for no waiting.', { detail, actions: ['retry', 'ownKey'] })
+  }
+  return allDaily
+    ? new AppError('Your key has used up today\'s free requests on every Gemini model. It resets at 1:30 pm India time, or use another key/provider.', { detail, actions: ['settings'] })
+    : new AppError('Your key is being rate-limited by Google. Wait a minute and try again.', { detail, actions: ['retry'] })
+}
+
+function toAppError(e, cfg) {
+  const actions = {
+    auth: ['settings'], forbidden: ['settings'], region: ['settings'], missing: ['settings'], billing: ['settings'],
+    toolong: ['shorter'], blocked: ['settings'], overloaded: ['retry'], network: ['retry'], minute: ['retry'], day: cfg.shared ? ['ownKey'] : ['settings'],
+  }[e.kind] || ['retry']
+  return new AppError(e.message, { detail: e.raw ? `${PROVIDERS[cfg.provider]?.label || 'Provider'} said: ${e.raw}` : '', actions })
 }
 
 export function parseJSON(text) {
@@ -621,7 +685,7 @@ async function callJSON(cfg, prompt, opts) {
       { system: 'Fix this into valid JSON. Return ONLY the corrected JSON, nothing else.', user: text.slice(0, 60000) },
       opts
     )
-    try { return parseJSON(fixed) } catch { throw new Error('The AI returned an unreadable report twice. Try again or pick a larger model.') }
+    try { return parseJSON(fixed) } catch { throw new AppError('The AI\'s answer came back garbled. This usually fixes itself — try again.', { actions: ['retry'] }) }
   }
 }
 
@@ -812,7 +876,10 @@ export async function listModels({ provider, apiKey, baseUrl }) {
   const get = async (url, headers = {}) => {
     const res = await fetch(url, { headers })
     const data = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error(data?.error?.message || `Could not load models (${res.status})`)
+    if (!res.ok) {
+      const { kind, raw } = classifyError(res.status, data, res.headers)
+      throw new Error(`${friendlyError(kind, res.status)} (${raw})`)
+    }
     return data
   }
   if (provider === 'gemini') {

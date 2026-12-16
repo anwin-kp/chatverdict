@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import ErrorBox from './ErrorBox.jsx'
 
 const SUGGESTIONS = {
   default: ['Who is more likely to apologise first?', 'When were they closest?', 'What do they argue about most?', 'Who is funnier — with proof?'],
@@ -16,7 +17,7 @@ function Answer({ text }) {
   ))
 }
 
-export default function AskJudge({ onAsk, isGroup }) {
+export default function AskJudge({ onAsk, isGroup, onAction }) {
   const [turns, setTurns] = useState([])
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
@@ -32,7 +33,7 @@ export default function AskJudge({ onAsk, isGroup }) {
       const a = await onAsk(question, turns.filter((t) => t.a))
       setTurns((t) => t.map((x, i) => (i === t.length - 1 ? { ...x, a } : x)))
     } catch (e) {
-      setErr(e.message)
+      setErr({ message: e.message, detail: e.detail, actions: (e.actions || []).filter((a) => a !== 'retry') })
       setTurns((t) => t.slice(0, -1))
       setQ(question)
     } finally {
@@ -73,7 +74,7 @@ export default function AskJudge({ onAsk, isGroup }) {
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="is she losing interest??" maxLength={300} disabled={busy} aria-label="Ask the Judge" />
         <button className="primary" disabled={busy || !q.trim()}>{busy ? '…' : 'Ask'}</button>
       </form>
-      {err && <p className="error">{err}</p>}
+      <ErrorBox error={err} onAction={onAction} />
     </section>
   )
 }

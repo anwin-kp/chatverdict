@@ -377,8 +377,32 @@ test('Gemini free limits: daily-exhausted models are remembered, minute limits w
   mockFetch(() => ({ status: 429, msg: 'RequestsPerDay limit: 500' }))
   const t0 = Date.now()
   const err = await analyse({ cfg: { provider: 'gemini', apiKey: 'k', shared: true }, chat, stats: computeStats(chat), chatType: 'Friend', tone: 'honest' }).catch((e) => e)
-  assert.match(err.message, /used up today's free requests/)
-  assert.match(err.message, /Google said: RequestsPerDay/)
+  assert.match(err.message, /used up today's free AI requests/)
+  assert.match(err.detail, /Google said: RequestsPerDay/)
+  assert.deepEqual(err.actions, ['ownKey'])
   assert.ok(Date.now() - t0 < 3000)
   delete globalThis.localStorage
+})
+
+test('classifyError reads Gemini error details (the generic "exceeded your current quota" case)', async () => {
+  const { classifyError } = await import('../src/lib/ai.js')
+  const generic = 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev/gemini-api/docs/rate-limits.'
+  const withDetails = (quotaId, quotaValue = '5', retryDelay = '33s') => ({
+    error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: generic, details: [
+      { '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaMetric: 'generativelanguage.googleapis.com/generate_content_free_tier_requests', quotaId, quotaValue }] },
+      { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay },
+    ] },
+  })
+  const perMin = classifyError(429, withDetails('GenerateRequestsPerMinutePerProjectPerModel-FreeTier'))
+  assert.equal(perMin.kind, 'minute')
+  assert.equal(perMin.retryAfter, 33)
+  assert.ok(!/For more information/.test(perMin.raw))
+  assert.equal(classifyError(429, withDetails('GenerateRequestsPerDayPerProjectPerModel-FreeTier', '20', '19000s')).kind, 'day')
+  assert.equal(classifyError(429, withDetails('GenerateRequestsPerDayPerProjectPerModel-FreeTier', '0')).kind, 'nofree')
+  assert.equal(classifyError(429, [{ error: { message: generic, details: [{ violations: [{ quotaId: 'X-PerDay' }] }] } }]).kind, 'day') // streaming array form
+  assert.equal(classifyError(400, { error: { message: 'API key not valid. Please pass a valid API key.', details: [{ reason: 'API_KEY_INVALID' }] } }).kind, 'auth')
+  assert.equal(classifyError(400, { error: { message: 'User location is not supported for the API use.' } }).kind, 'region')
+  assert.equal(classifyError(503, { error: { message: 'The model is overloaded. Please try again later.' } }).kind, 'overloaded')
+  assert.equal(classifyError(429, { error: { message: 'You exceeded your current quota', type: 'insufficient_quota' } }).kind, 'billing') // OpenAI
+  assert.equal(classifyError(400, { error: { message: 'The input token count exceeds the maximum number of tokens allowed' } }).kind, 'toolong')
 })

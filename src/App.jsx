@@ -10,6 +10,7 @@ import StatsView from './components/StatsView.jsx'
 import ReportView from './components/ReportView.jsx'
 import Settings from './components/Settings.jsx'
 import Loader from './components/Loader.jsx'
+import ErrorBox from './components/ErrorBox.jsx'
 import { anonymise, deAnonymise } from './lib/anonymise.js'
 import AskJudge from './components/AskJudge.jsx'
 import { loadHistory, saveToHistory, removeFromHistory, historyEnabled, setHistoryEnabled } from './lib/history.js'
@@ -190,7 +191,7 @@ export default function App() {
       lastRun.current = { source, alias, stats, me: meSent }
       const { report: raw, coverage, model } = await analyse({
         cfg,
-        chat: source, stats, chatType, tone, focus, deep, language, me: meSent,
+        chat: source, stats, chatType, tone, focus, deep: deep && !cfg.shared, language, me: meSent,
         signal: ctrl.signal,
         onProgress: (p) => setProgress((old) => ({ ...old, ...p, note: p.note ?? (p.label ? '' : old?.note) })),
       })
@@ -212,11 +213,20 @@ export default function App() {
       }
       setTimeout(() => document.getElementById('report')?.scrollIntoView({ behavior: 'smooth' }), 80)
     } catch (e) {
-      if (e.name !== 'AbortError') setError(e.message)
+      if (e.name !== 'AbortError') setError({ message: e.message, detail: e.detail, actions: e.actions || ['retry'] })
     } finally {
       setProgress(null)
       abortRef.current = null
     }
+  }
+
+  // Buttons inside error messages
+  const onErrorAction = (a) => {
+    if (a === 'retry') generate()
+    else if (a === 'ownKey') { setSettings((s) => ({ ...s, provider: 'gemini' })); setShowSettings(true) }
+    else if (a === 'settings') setShowSettings(true)
+    else if (a === 'shorter') { setRange('6m'); setReport(null); setError(''); window.scrollTo({ top: 0, behavior: 'smooth' }) }
+    else if (a === 'quick') { setDeep(false); setError('') }
   }
 
   const onAsk = async (question, turns) => {
@@ -369,14 +379,14 @@ export default function App() {
               <input value={focus} onChange={(e) => setFocus(e.target.value)} maxLength={200}
                 placeholder="does she actually like me?? who's the funniest one?" />
             </label>
-            {stats.total > 3000 && (
+            {stats.total > 3000 && ownKey && (
               <label className="check">
                 <input type="checkbox" checked={deep} onChange={(e) => setDeep(e.target.checked)} />
-                <span>
-                  Deep read — the AI goes through literally every message. More detail, but it takes a few minutes
-                  {!ownKey ? ' and free mode might hit its limit (better with your own key)' : ''}. Leave it off for a quick one.
-                </span>
+                <span>Deep read — the AI goes through literally every message. More detail, but it takes a few minutes and uses several requests. Leave it off for a quick one.</span>
               </label>
+            )}
+            {stats.total > 3000 && !ownKey && (
+              <p className="muted small">🔍 Deep read (every single message) needs your own free key — free mode only allows a few requests a minute.</p>
             )}
             <label className="check">
               <input type="checkbox" checked={settings.anonymise} onChange={(e) => setSettings({ ...settings, anonymise: e.target.checked })} />
@@ -390,11 +400,11 @@ export default function App() {
                 {report ? '↻ Run it again' : keyReady ? '⚖️ Judge this chat' : '🔑 Add a free API key first'}
               </button>
             )}
-            {error && <p className="error">{error}</p>}
+            <ErrorBox error={error} onAction={onErrorAction} />
           </section>
 
           {report && <ReportView report={report} stats={stats} title={title} />}
-          {report && lastRun.current && <AskJudge key={report._meta?.model + report.title} onAsk={onAsk} isGroup={stats.isGroup} />}
+          {report && lastRun.current && <AskJudge key={report._meta?.model + report.title} onAsk={onAsk} isGroup={stats.isGroup} onAction={onErrorAction} />}
         </main>
       )}
 

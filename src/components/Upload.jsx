@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import ErrorBox from './ErrorBox.jsx'
 
 const GUIDES = {
   android: {
@@ -89,7 +90,7 @@ export default function Upload({ onFiles, onSample, error, parsing, threads, onP
         aria-label="Chat export file"
         onChange={(e) => { if (e.target.files?.length) onFiles(e.target.files); e.target.value = '' }}
       />
-      {error && <p className="error center fade-in">{error}</p>}
+      <ErrorBox error={error} className="center fade-in" />
 
       {threads && (
         <section className="card fade-in">
