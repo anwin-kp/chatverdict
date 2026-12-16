@@ -600,6 +600,15 @@ async function call(cfg, prompt, { signal, onWait, json = true, onChars } = {}) 
     throw new AppError('You\'re offline — reconnect and try again.', { actions: ['retry'] })
   const delays = [3000, 8000, 15000]
   for (let attempt = 0; ; attempt++) {
+    // Pacing (free-mode deep read): keep requests spaced out so we stay under per-minute limits
+    if (cfg.minGapMs) {
+      const waitFor = (cfg._nextAt || 0) - Date.now()
+      if (waitFor > 0) {
+        onWait?.(waitFor, `Pacing requests for the free tier — next part in ${Math.ceil(waitFor / 1000)}s…`)
+        await sleep(waitFor, signal)
+      }
+      cfg._nextAt = Date.now() + cfg.minGapMs
+    }
     try {
       return await rawCall(cfg, prompt, signal, json, onChars)
     } catch (e) {
@@ -822,6 +831,17 @@ ${t.text}`
 
   // Deep mode: map every part, then reduce.
   const chunks = chunkLines(lines, Math.min(deepBudget * 0.85, 180_000))
+  if (cfg.shared) {
+    // Free tier: ~250k tokens/min and a handful of requests/min, so one big part every ~12s.
+    cfg.minGapMs = 12_000
+    if (chunks.length > 12) {
+      // A huge chat would take many minutes and burn the shared daily quota — read evenly spaced parts instead.
+      const keep = 12
+      const picked = Array.from({ length: keep }, (_, i) => chunks[Math.round((i * (chunks.length - 1)) / (keep - 1))])
+      chunks.splice(0, chunks.length, ...picked)
+      onProgress?.({ note: 'Very long chat — free mode reads 12 parts spread across the whole history.' })
+    }
+  }
   let done = 0
   onProgress?.({ step: 'notes', pct: 10, label: `Deep read — going through ${chunks.length} parts…` })
   const notes = await pool(chunks, cfg.shared ? 1 : 2, async (chunk, i) => {

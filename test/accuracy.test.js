@@ -414,3 +414,30 @@ test('classifyError reads Gemini error details (the generic "exceeded your curre
   assert.equal(classifyError(429, { error: { message: 'You exceeded your current quota', type: 'insufficient_quota' } }).kind, 'billing') // OpenAI
   assert.equal(classifyError(400, { error: { message: 'The input token count exceeds the maximum number of tokens allowed' } }).kind, 'toolong')
 })
+
+test('free-mode deep read is paced and capped', async () => {
+  const big = { participants: ['A', 'B'], messages: [] }
+  for (let i = 0; i < 12000; i++)
+    big.messages.push({ ts: 1.7e12 + i * 600000, sender: i % 3 ? 'A' : 'B', text: `line ${i} ` + 'x'.repeat(30), type: 'text' })
+  const times = []
+  mockFetch((body) => { times.push(Date.now()); return body.systemInstruction.parts[0].text.includes('analysing part') ? { summary: 'n' } : { title: 'deep-free' } })
+  const ai = await import('../src/lib/ai.js')
+  const notes = []
+  const cfg = { provider: 'gemini', apiKey: 'paced-key', shared: true }
+  // shrink the pacing gap for the test
+  const orig = Date.now
+  let fake = orig()
+  Date.now = () => fake
+  const realSetTimeout = globalThis.setTimeout
+  globalThis.setTimeout = (fn, ms) => { fake += ms; return realSetTimeout(fn, 0) }
+  try {
+    const out = await ai.analyse({ cfg, chat: big, stats: computeStats(big), chatType: 'Work', tone: 'honest', deep: true, onProgress: (p) => notes.push(p) })
+    assert.equal(out.report.title, 'deep-free')
+    assert.equal(out.coverage.mode, 'parts')
+    for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 12_000, 'requests spaced ≥12s')
+    assert.ok(notes.some((p) => /Pacing requests/.test(p.note || '')))
+  } finally {
+    Date.now = orig
+    globalThis.setTimeout = realSetTimeout
+  }
+})

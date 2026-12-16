@@ -191,7 +191,7 @@ export default function App() {
       lastRun.current = { source, alias, stats, me: meSent }
       const { report: raw, coverage, model } = await analyse({
         cfg,
-        chat: source, stats, chatType, tone, focus, deep: deep && !cfg.shared, language, me: meSent,
+        chat: source, stats, chatType, tone, focus, deep, language, me: meSent,
         signal: ctrl.signal,
         onProgress: (p) => setProgress((old) => ({ ...old, ...p, note: p.note ?? (p.label ? '' : old?.note) })),
       })
@@ -379,14 +379,14 @@ export default function App() {
               <input value={focus} onChange={(e) => setFocus(e.target.value)} maxLength={200}
                 placeholder="does she actually like me?? who's the funniest one?" />
             </label>
-            {stats.total > 3000 && ownKey && (
+            {stats.total > 3000 && (
               <label className="check">
                 <input type="checkbox" checked={deep} onChange={(e) => setDeep(e.target.checked)} />
-                <span>Deep read — the AI goes through literally every message. More detail, but it takes a few minutes and uses several requests. Leave it off for a quick one.</span>
+                <span>
+                  Deep read — the AI goes through literally every message. More detail, but it uses several requests
+                  {ownKey ? ' and takes a minute or two' : ' and takes a few minutes in free mode (requests are spaced out to stay under Google\'s free limits)'}. Leave it off for a quick one.
+                </span>
               </label>
-            )}
-            {stats.total > 3000 && !ownKey && (
-              <p className="muted small">🔍 Deep read (every single message) needs your own free key — free mode only allows a few requests a minute.</p>
             )}
             <label className="check">
               <input type="checkbox" checked={settings.anonymise} onChange={(e) => setSettings({ ...settings, anonymise: e.target.checked })} />
