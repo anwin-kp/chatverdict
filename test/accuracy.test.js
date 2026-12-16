@@ -363,7 +363,10 @@ test('Gemini free limits: daily-exhausted models are remembered, minute limits w
   assert.equal(r1.report.title, 'ok')
   assert.equal(seen[0], 'gemini-3.8-flash')
   assert.notEqual(seen[1], 'gemini-3.8-flash')
-  assert.ok(JSON.parse(store['chatverdict.exhaustedModels'])['gemini-3.8-flash'] > Date.now())
+  const saved = JSON.parse(store['chatverdict.exhaustedModels'])
+  const entry = Object.entries(saved).find(([k]) => k.endsWith(':gemini-3.8-flash'))
+  assert.ok(entry && entry[1] > Date.now())
+  assert.ok(!Object.keys(saved).some((k) => k.includes('k:') && k.startsWith('k'))) // the key itself is never stored
 
   // 2) next run skips the exhausted model entirely
   seen.length = 0
@@ -372,6 +375,11 @@ test('Gemini free limits: daily-exhausted models are remembered, minute limits w
   await analyse({ cfg: { provider: 'gemini', apiKey: 'k', shared: true, model: 'gemini-3.8-flash' }, chat, stats: computeStats(chat), chatType: 'Friend', tone: 'honest' })
   assert.equal(seen.length, 1)
   assert.notEqual(seen[0], 'gemini-3.8-flash')
+
+  // 2b) a NEW key (different project) is not affected by the old key's memory
+  seen.length = 0
+  await analyse({ cfg: { provider: 'gemini', apiKey: 'brand-new-key', shared: true, model: 'gemini-3.8-flash' }, chat, stats: computeStats(chat), chatType: 'Friend', tone: 'honest' })
+  assert.equal(seen[0], 'gemini-3.8-flash')
 
   // 3) everything out for the day → clear message with Google's reason, no waiting
   mockFetch(() => ({ status: 429, msg: 'RequestsPerDay limit: 500' }))

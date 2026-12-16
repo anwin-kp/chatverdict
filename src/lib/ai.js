@@ -553,17 +553,27 @@ export function nextPacificMidnight(now = Date.now()) {
   midnight.setHours(24, 0, 0, 0)
   return midnight.getTime() + offset
 }
-function exhausted() {
+// Quotas belong to a key's project, so remember exhausted models per key (a short hash,
+// never the key itself). A new key starts with a clean slate.
+function keyTag(cfg) {
+  const k = cfg.proxyUrl || cfg.apiKey || ''
+  let h = 5381
+  for (let i = 0; i < k.length; i++) h = ((h << 5) + h + k.charCodeAt(i)) | 0
+  return (h >>> 0).toString(36)
+}
+function exhausted(cfg) {
   try {
     const all = JSON.parse(localStorage.getItem(DEAD_KEY) || '{}')
     const now = Date.now()
-    return new Set(Object.entries(all).filter(([, until]) => until > now).map(([m]) => m))
+    const prefix = keyTag(cfg) + ':'
+    return new Set(Object.entries(all).filter(([k, until]) => k.startsWith(prefix) && until > now).map(([k]) => k.slice(prefix.length)))
   } catch { return new Set() }
 }
-function markExhausted(model) {
+function markExhausted(cfg, model) {
   try {
-    const all = JSON.parse(localStorage.getItem(DEAD_KEY) || '{}')
-    all[model] = nextPacificMidnight()
+    const now = Date.now()
+    const all = Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(DEAD_KEY) || '{}')).filter(([k, until]) => k.includes(':') && until > now))
+    all[`${keyTag(cfg)}:${model}`] = nextPacificMidnight()
     localStorage.setItem(DEAD_KEY, JSON.stringify(all))
   } catch { /* storage unavailable */ }
 }
@@ -573,7 +583,7 @@ async function prepareGemini(cfg, signal) {
   if (cfg.provider !== 'gemini') return
   const live = await geminiModels(cfg.proxyUrl ? null : cfg.apiKey, signal)
   const all = [...new Set([cfg.model, ...live].filter(Boolean))]
-  const gone = exhausted()
+  const gone = exhausted(cfg)
   const usable = all.filter((m) => !gone.has(m))
   cfg.fallbacks = usable.length ? usable : all
   cfg.model = cfg.fallbacks[0]
@@ -602,7 +612,7 @@ async function call(cfg, prompt, { signal, onWait, json = true, onChars } = {}) 
       const hop = ['day', 'minute', 'missing', 'nofree', 'overloaded'].includes(k)
       if (cfg.provider === 'gemini' && cfg.fallbacks && hop) {
         cfg._dead.set(cfg.model, k)
-        if (k === 'day' || k === 'nofree') markExhausted(cfg.model)
+        if (k === 'day' || k === 'nofree') markExhausted(cfg, cfg.model)
         const next = cfg.fallbacks.find((m) => !cfg._dead.has(m))
         if (next) {
           const why = { day: 'daily limit reached', minute: 'busy this minute', missing: 'retired', nofree: 'not in the free tier', overloaded: 'overloaded' }[k]
