@@ -57,7 +57,7 @@ You can let visitors use the site without their own key:
 
 - **Quick:** add a repository secret `GEMINI_API_KEY` (Settings → Secrets and variables → Actions) and re-run the deploy. The key is built into the site. Anyone can extract it from the JavaScript, so use a key from a Google project **with no billing enabled** (abuse can then only use up free quota) and restrict it in Google Cloud Console → Credentials to **HTTP referrer `https://anwin-kp.github.io/*`** and **API: Generative Language API**.
 - **Safer:** deploy the Cloudflare Worker in [`worker/`](worker/README.md), which keeps the key server-side and rate-limits per visitor, then set the repo variable `PROXY_URL`.
-- Optional variable `GEMINI_MODEL` overrides the model used in free mode.
+- Free mode uses `gemini-3.8-flash` by default (set in `.github/workflows/deploy.yml`). A repo variable `GEMINI_MODEL` overrides it. If that model is busy or unavailable, the app falls back to other live Gemini models automatically.
 
 A visitor's own key in Settings always takes priority over free mode.
 

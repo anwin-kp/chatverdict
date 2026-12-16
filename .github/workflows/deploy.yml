@@ -33,7 +33,7 @@ jobs:
           # Optional free mode for visitors without a key (see README):
           VITE_SHARED_GEMINI_KEY: ${{ secrets.GEMINI_API_KEY }}
           VITE_SHARED_PROXY_URL: ${{ vars.PROXY_URL }}
-          VITE_SHARED_MODEL: ${{ vars.GEMINI_MODEL }}
+          VITE_SHARED_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.8-flash' }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
