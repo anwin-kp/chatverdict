@@ -7,7 +7,7 @@ import { localDate } from './dates.js'
 export const PROVIDERS = {
   gemini: {
     label: 'Google Gemini',
-    defaultModel: 'gemini-flash-latest',
+    defaultModel: 'gemini-flash-latest', // Google's alias for the current Flash model
     keyUrl: 'https://aistudio.google.com/apikey',
     note: 'Has a free tier — the easiest way to use ChatVerdict for free. Heads-up: on the free tier Google may use prompts to improve its products.',
   },
@@ -455,10 +455,52 @@ async function rawCall({ provider, apiKey, model, baseUrl, proxyUrl }, { system,
 }
 
 // Free Gemini quotas are per model, so on a rate limit we hop to another model
-// instead of sitting in a queue. Order: fastest / most generous free limits first.
-export const GEMINI_FALLBACKS = [
-  'gemini-flash-lite-latest', 'gemini-2.5-flash-lite', 'gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.0-flash',
-]
+// instead of sitting in a queue. This static list is only a starting point: the live
+// list from Google (geminiModels) replaces it, so retired models never break the app.
+export const GEMINI_FALLBACKS = ['gemini-flash-lite-latest', 'gemini-flash-latest']
+
+// Ranks a model name for our use: fast text models first, newest versions first.
+const SKIP_MODEL = /tts|image|live|audio|embed|veo|imagen|lyria|omni|robotics|computer|learnlm|gemma|aqa|transcribe|translate|thinking-exp|-exp\b/i
+export function rankGeminiModels(names) {
+  const version = (n) => Number((n.match(/gemini-(\d+(?:\.\d+)?)/) || [])[1] || 0)
+  return [...new Set(names)]
+    .filter((n) => /^gemini-/.test(n) && /flash/.test(n) && !SKIP_MODEL.test(n))
+    .sort((a, b) => {
+      const score = (n) =>
+        (/-latest$/.test(n) ? 100 : 0) + // Google-maintained aliases always point at a live model
+        (/lite/.test(n) ? 40 : 0) + // lite: fastest, most generous free limits
+        (/preview/.test(n) ? -30 : 0) +
+        version(n)
+      return score(b) - score(a)
+    })
+}
+
+let liveModels = null
+// Asks Google which models this key can use right now (cached per page load).
+export async function geminiModels(apiKey, signal) {
+  if (liveModels) return liveModels
+  if (!apiKey) return GEMINI_FALLBACKS
+  try {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': apiKey }, signal })
+    if (!res.ok) return GEMINI_FALLBACKS
+    const d = await res.json()
+    const names = (d.models || []).filter((m) => m.supportedGenerationMethods?.includes('generateContent')).map((m) => m.name.replace(/^models\//, ''))
+    const ranked = rankGeminiModels(names)
+    liveModels = ranked.length ? ranked.slice(0, 6) : GEMINI_FALLBACKS
+  } catch (e) {
+    if (e.name === 'AbortError') throw e
+    return GEMINI_FALLBACKS
+  }
+  return liveModels
+}
+
+// Sets cfg.model / cfg.fallbacks for Gemini from the live model list.
+async function prepareGemini(cfg, signal) {
+  if (cfg.provider !== 'gemini') return
+  const live = await geminiModels(cfg.proxyUrl ? null : cfg.apiKey, signal)
+  cfg.model ||= live[0]
+  cfg.fallbacks = [cfg.model, ...live.filter((m) => m !== cfg.model)]
+}
 
 const MAX_TOTAL_WAIT = 45_000 // never sit in a retry queue for more than ~45s overall
 
@@ -476,15 +518,24 @@ async function call(cfg, prompt, { signal, onWait, json = true, onChars } = {}) 
       const dailyQuota = limited && /per.?day|perday|daily/i.test(e.raw)
       const missing = e.status === 404
 
-      // Gemini: try another model (each has its own free quota)
+      if (limited) cfg._sawLimit = true
+
+      // Gemini: try another model (each has its own free quota; retired ones are skipped)
       if (cfg.provider === 'gemini' && cfg.fallbacks && (limited || missing)) {
         cfg._dead.add(cfg.model)
         const next = cfg.fallbacks.find((m) => !cfg._dead.has(m))
         if (next && (dailyQuota || missing || attempt > 0 || cfg.shared)) {
           cfg.model = next
-          onWait?.(0, `Switching to ${next} (the other model was busy)…`)
+          onWait?.(0, missing ? `That model was retired — switching to ${next}…` : `Switching to ${next} (the other one was busy)…`)
           continue
         }
+        // every model tried: report the real cause, not the last 404
+        if (!next && cfg._sawLimit) {
+          throw new Error(cfg.shared
+            ? 'The free shared key has hit Google\'s limit for now. Try again in a bit, or add your own free Gemini key in Settings (takes 1 minute) for instant results.'
+            : 'This key has hit Google\'s free limit on every model. Try again later or use another key/provider.')
+        }
+        if (!next && missing) throw new Error('None of the Gemini models this app knows are available for this key. Open Settings → Check key & load models and pick one.')
       }
 
       const retryable = limited || e.status >= 500 || e.status === 0
@@ -622,10 +673,7 @@ const QUICK_CHARS = { shared: 120_000, gemini: 300_000, anthropic: 300_000, open
  */
 export async function analyse({ cfg, chat, stats, chatType, tone, focus, language = 'English', me = '', signal, onProgress, deep = false }) {
   cfg = { ...cfg }
-  if (cfg.provider === 'gemini') {
-    cfg.model ||= cfg.shared ? GEMINI_FALLBACKS[0] : PROVIDERS.gemini.defaultModel
-    cfg.fallbacks = [cfg.model, ...GEMINI_FALLBACKS.filter((m) => m !== cfg.model)]
-  }
+  await prepareGemini(cfg, signal)
   const lines = compactLines(chat.messages)
   const totalChars = lines.reduce((s, l) => s + l.length + 1, 0)
   const system = systemPrompt({ tone, chatType, focus, language, me, hasThenNow: !!stats.thenNow })
@@ -692,10 +740,7 @@ ${tail.text}`
  */
 export async function ask({ cfg, chat, stats, report, question, history = [], tone, language = 'English', me = '', signal }) {
   cfg = { ...cfg }
-  if (cfg.provider === 'gemini') {
-    cfg.model ||= cfg.shared ? GEMINI_FALLBACKS[0] : PROVIDERS.gemini.defaultModel
-    cfg.fallbacks = [cfg.model, ...GEMINI_FALLBACKS.filter((m) => m !== cfg.model)]
-  }
+  await prepareGemini(cfg, signal)
   const budget = Math.floor((cfg.shared ? QUICK_CHARS.shared : QUICK_CHARS[cfg.provider] || 40_000) * 0.8)
   const t = fitTranscript(compactLines(chat.messages), budget)
   const system = `You are "The Judge" from ChatVerdict, answering a follow-up question about a chat you already judged.

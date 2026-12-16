@@ -90,6 +90,11 @@ test('parseJSON tolerates fences and trailing commas', () => {
 function mockFetch(handler) {
   const calls = []
   globalThis.fetch = async (url, init) => {
+    if (!init?.body) {
+      // model list request
+      const models = ['gemini-3.8-flash-tts', 'gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-3.8-flash', 'text-embedding-004']
+      return new Response(JSON.stringify({ models: models.map((n) => ({ name: 'models/' + n, supportedGenerationMethods: n.includes('embed') ? ['embedContent'] : ['generateContent'] })) }), { status: 200 })
+    }
     const body = JSON.parse(init.body)
     calls.push({ url, body })
     const out = handler(body, calls.length)
@@ -127,7 +132,7 @@ test('analyse: quick mode is one request even for long chats; falls back to anot
   const models = []
   mockFetch((body, n) => (n === 1 ? { status: 429 } : { title: 'quick' }))
   const origFetch = globalThis.fetch
-  globalThis.fetch = (url, init) => { models.push(url.match(/models\/([^:]+)/)[1]); return origFetch(url, init) }
+  globalThis.fetch = (url, init) => { if (init?.body) models.push(url.match(/models\/([^:]+)/)[1]); return origFetch(url, init) }
   const progress = []
   const notes = []
   const out = await analyse({ cfg: { provider: 'gemini', apiKey: 'k', shared: true }, chat: big, stats, chatType: 'Friend', tone: 'honest', onProgress: (p) => { notes.push(p); progress.push(p) } })
@@ -331,4 +336,16 @@ test('moments, catchphrases, then-vs-now, perspective and courtroom reach the pr
   assert.equal(r.people[0].charge, 'Ghosting')
   assert.equal(r.most_likely_to[0].receipt, 'y')
   assert.equal(r.then_vs_now, 'less')
+})
+
+test('Gemini: live model list is ranked, retired/odd models skipped, and the real error is reported', async () => {
+  const { rankGeminiModels } = await import('../src/lib/ai.js')
+  const ranked = rankGeminiModels(['gemini-2.5-pro', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-3.8-flash-tts', 'gemini-3.1-flash-image', 'gemini-3.9-flash-preview'])
+  assert.deepEqual(ranked.slice(0, 4), ['gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'])
+  assert.ok(!ranked.some((n) => /tts|image|pro/.test(n)))
+
+  // every model rate-limited → user sees the limit message, not "model not found"
+  mockFetch(() => ({ status: 429 }))
+  const err = await analyse({ cfg: { provider: 'gemini', apiKey: 'k', shared: true }, chat, stats: computeStats(chat), chatType: 'Friend', tone: 'honest' }).catch((e) => e)
+  assert.match(err.message, /free shared key has hit/)
 })
