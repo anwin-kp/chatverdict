@@ -98,7 +98,7 @@ function mockFetch(handler) {
     const body = JSON.parse(init.body)
     calls.push({ url, body })
     const out = handler(body, calls.length)
-    if (out.status) return new Response(JSON.stringify({ error: { message: 'slow down' } }), { status: out.status })
+    if (out.status) return new Response(JSON.stringify({ error: { message: out.msg || 'slow down' } }), { status: out.status })
     const text = JSON.stringify(out)
     if (String(url).includes('streamGenerateContent')) {
       // real Gemini streams Server-Sent Events in several chunks
@@ -142,7 +142,7 @@ test('analyse: quick mode is one request even for long chats; falls back to anot
   assert.equal(models.length, 2)
   assert.notEqual(models[0], models[1]) // switched model instead of waiting
   assert.equal(out.model, models[1])
-  assert.ok(notes.some((p) => /Switching/.test(p.note || '')))
+  assert.ok(notes.some((p) => /switching/i.test(p.note || '')))
 })
 
 test('fitTranscript keeps recent messages and dates', async () => {
@@ -344,8 +344,41 @@ test('Gemini: live model list is ranked, retired/odd models skipped, and the rea
   assert.deepEqual(ranked.slice(0, 4), ['gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'])
   assert.ok(!ranked.some((n) => /tts|image|pro/.test(n)))
 
-  // every model rate-limited → user sees the limit message, not "model not found"
-  mockFetch(() => ({ status: 429 }))
+})
+
+test('Gemini free limits: daily-exhausted models are remembered, minute limits wait once, real reason shown', async () => {
+  const store = {}
+  globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = String(v) }, removeItem: (k) => { delete store[k] } }
+  const { nextPacificMidnight } = await import('../src/lib/ai.js')
+  const until = nextPacificMidnight(Date.UTC(2026, 11, 16, 9, 0)) // 1:00 PT
+  assert.equal(new Date(until).toISOString(), '2026-12-17T08:00:00.000Z') // next midnight PST = 08:00 UTC
+
+  // 1) first model's daily quota is gone → switch, and remember it
+  const seen = []
+  mockFetch((body, n) => (n === 1 ? { status: 429, msg: 'Quota exceeded: GenerateRequestsPerDayPerProjectPerModel-FreeTier, limit: 20' } : { title: 'ok' }))
+  const orig = globalThis.fetch
+  globalThis.fetch = (url, init) => { if (init?.body) seen.push(url.match(/models\/([^:]+)/)[1]); return orig(url, init) }
+  const cfg = { provider: 'gemini', apiKey: 'k', shared: true, model: 'gemini-3.8-flash' }
+  const r1 = await analyse({ cfg, chat, stats: computeStats(chat), chatType: 'Friend', tone: 'honest' })
+  assert.equal(r1.report.title, 'ok')
+  assert.equal(seen[0], 'gemini-3.8-flash')
+  assert.notEqual(seen[1], 'gemini-3.8-flash')
+  assert.ok(JSON.parse(store['chatverdict.exhaustedModels'])['gemini-3.8-flash'] > Date.now())
+
+  // 2) next run skips the exhausted model entirely
+  seen.length = 0
+  mockFetch(() => ({ title: 'ok2' }))
+  globalThis.fetch = ((o) => (url, init) => { if (init?.body) seen.push(url.match(/models\/([^:]+)/)[1]); return o(url, init) })(globalThis.fetch)
+  await analyse({ cfg: { provider: 'gemini', apiKey: 'k', shared: true, model: 'gemini-3.8-flash' }, chat, stats: computeStats(chat), chatType: 'Friend', tone: 'honest' })
+  assert.equal(seen.length, 1)
+  assert.notEqual(seen[0], 'gemini-3.8-flash')
+
+  // 3) everything out for the day → clear message with Google's reason, no waiting
+  mockFetch(() => ({ status: 429, msg: 'RequestsPerDay limit: 500' }))
+  const t0 = Date.now()
   const err = await analyse({ cfg: { provider: 'gemini', apiKey: 'k', shared: true }, chat, stats: computeStats(chat), chatType: 'Friend', tone: 'honest' }).catch((e) => e)
-  assert.match(err.message, /free shared key has hit/)
+  assert.match(err.message, /used up today's free requests/)
+  assert.match(err.message, /Google said: RequestsPerDay/)
+  assert.ok(Date.now() - t0 < 3000)
+  delete globalThis.localStorage
 })

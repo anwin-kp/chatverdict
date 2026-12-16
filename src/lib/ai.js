@@ -494,12 +494,40 @@ export async function geminiModels(apiKey, signal) {
   return liveModels
 }
 
+// Models whose DAILY free quota is used up are remembered (in this browser) until the
+// quota resets at midnight Pacific time, so we don't waste a request on them every run.
+const DEAD_KEY = 'chatverdict.exhaustedModels'
+export function nextPacificMidnight(now = Date.now()) {
+  const pt = new Date(new Date(now).toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }))
+  const offset = new Date(now).getTime() - pt.getTime() // UTC - PT wall clock
+  const midnight = new Date(pt)
+  midnight.setHours(24, 0, 0, 0)
+  return midnight.getTime() + offset
+}
+function exhausted() {
+  try {
+    const all = JSON.parse(localStorage.getItem(DEAD_KEY) || '{}')
+    const now = Date.now()
+    return new Set(Object.entries(all).filter(([, until]) => until > now).map(([m]) => m))
+  } catch { return new Set() }
+}
+function markExhausted(model) {
+  try {
+    const all = JSON.parse(localStorage.getItem(DEAD_KEY) || '{}')
+    all[model] = nextPacificMidnight()
+    localStorage.setItem(DEAD_KEY, JSON.stringify(all))
+  } catch { /* storage unavailable */ }
+}
+
 // Sets cfg.model / cfg.fallbacks for Gemini from the live model list.
 async function prepareGemini(cfg, signal) {
   if (cfg.provider !== 'gemini') return
   const live = await geminiModels(cfg.proxyUrl ? null : cfg.apiKey, signal)
-  cfg.model ||= live[0]
-  cfg.fallbacks = [cfg.model, ...live.filter((m) => m !== cfg.model)]
+  const all = [...new Set([cfg.model, ...live].filter(Boolean))]
+  const gone = exhausted()
+  const usable = all.filter((m) => !gone.has(m))
+  cfg.fallbacks = usable.length ? usable : all
+  cfg.model = cfg.fallbacks[0]
 }
 
 const MAX_TOTAL_WAIT = 45_000 // never sit in a retry queue for more than ~45s overall
@@ -507,7 +535,7 @@ const MAX_TOTAL_WAIT = 45_000 // never sit in a retry queue for more than ~45s o
 // Retries rate limits and server hiccups: switch model first, short backoff second.
 async function call(cfg, prompt, { signal, onWait, json = true, onChars } = {}) {
   cfg._waited ??= 0
-  cfg._dead ??= new Set()
+  cfg._dead ??= new Map() // model -> 'day' | 'minute' | 'missing'
   const delays = [3000, 8000, 15000]
   for (let attempt = 0; ; attempt++) {
     try {
@@ -515,27 +543,43 @@ async function call(cfg, prompt, { signal, onWait, json = true, onChars } = {}) 
     } catch (e) {
       if (!(e instanceof ProviderError)) throw e
       const limited = e.status === 429
-      const dailyQuota = limited && /per.?day|perday|daily/i.test(e.raw)
+      const dailyQuota = limited && /per.?day|perday|daily|RPD/i.test(e.raw)
       const missing = e.status === 404
 
       if (limited) cfg._sawLimit = true
+      const reason = String(e.raw || '').replace(/\s+/g, ' ').slice(0, 160)
 
       // Gemini: try another model (each has its own free quota; retired ones are skipped)
       if (cfg.provider === 'gemini' && cfg.fallbacks && (limited || missing)) {
-        cfg._dead.add(cfg.model)
+        cfg._dead.set(cfg.model, dailyQuota ? 'day' : missing ? 'missing' : 'minute')
+        if (dailyQuota) markExhausted(cfg.model)
         const next = cfg.fallbacks.find((m) => !cfg._dead.has(m))
-        if (next && (dailyQuota || missing || attempt > 0 || cfg.shared)) {
+        if (next) {
           cfg.model = next
-          onWait?.(0, missing ? `That model was retired — switching to ${next}…` : `Switching to ${next} (the other one was busy)…`)
+          onWait?.(0, missing ? `That model was retired — switching to ${next}…` : dailyQuota ? `Daily limit reached on that model — switching to ${next}…` : `Busy — switching to ${next}…`)
           continue
         }
-        // every model tried: report the real cause, not the last 404
-        if (!next && cfg._sawLimit) {
-          throw new Error(cfg.shared
-            ? 'The free shared key has hit Google\'s limit for now. Try again in a bit, or add your own free Gemini key in Settings (takes 1 minute) for instant results.'
-            : 'This key has hit Google\'s free limit on every model. Try again later or use another key/provider.')
+        // Every model tried. If some were only per-minute limited, wait once and retry them.
+        const minuteOnly = [...cfg._dead].filter(([, why]) => why === 'minute').map(([m]) => m)
+        const wait = Math.min(30_000, Math.max(12_000, (e.retryAfter || 0) * 1000))
+        if (minuteOnly.length && !cfg._minuteRetried && cfg._waited + wait <= MAX_TOTAL_WAIT) {
+          cfg._minuteRetried = true
+          cfg._waited += wait
+          onWait?.(wait, `Free limit is per minute — waiting ${Math.round(wait / 1000)}s and trying again…`)
+          await sleep(wait, signal)
+          for (const m of minuteOnly) cfg._dead.delete(m)
+          cfg.model = minuteOnly[0]
+          continue
         }
-        if (!next && missing) throw new Error('None of the Gemini models this app knows are available for this key. Open Settings → Check key & load models and pick one.')
+        if (cfg._sawLimit) {
+          const daily = [...cfg._dead].every(([, why]) => why !== 'minute')
+          throw new Error((cfg.shared
+            ? daily
+              ? 'The free shared key has used up today\'s free requests on every model. It resets at 1:30 pm India time (midnight in California). Add your own free Gemini key in Settings to keep going now.'
+              : 'The free shared key is busy (too many requests this minute). Try again in a minute, or add your own free Gemini key in Settings.'
+            : 'This key has hit Google\'s free limit on every model. Try again later or use another key/provider.') + (reason ? ` (Google said: ${reason})` : ''))
+        }
+        if (missing) throw new Error('None of the Gemini models available to this key worked. Open Settings → Check key & load models and pick one.')
       }
 
       const retryable = limited || e.status >= 500 || e.status === 0
