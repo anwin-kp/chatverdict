@@ -115,7 +115,7 @@ function mockFetch(handler) {
 test('analyse: short chat sends the full transcript in one call', async () => {
   const calls = mockFetch(() => ({ title: 'x', people: [] }))
   const stats = computeStats(chat)
-  const { report, coverage } = await analyse({ cfg: { provider: 'gemini', apiKey: 'k' }, chat, stats, chatType: 'Crush', tone: 'honest' })
+  const { report, coverage } = await analyse({ punch: false, cfg: { provider: 'gemini', apiKey: 'k' }, chat, stats, chatType: 'Crush', tone: 'honest' })
   assert.equal(calls.length, 1)
   assert.equal(coverage.mode, 'full')
   assert.equal(report.title, 'x')
@@ -135,7 +135,7 @@ test('analyse: quick mode is one request even for long chats; falls back to anot
   globalThis.fetch = (url, init) => { if (init?.body) models.push(url.match(/models\/([^:]+)/)[1]); return origFetch(url, init) }
   const progress = []
   const notes = []
-  const out = await analyse({ cfg: { provider: 'gemini', apiKey: 'k', shared: true }, chat: big, stats, chatType: 'Friend', tone: 'honest', onProgress: (p) => { notes.push(p); progress.push(p) } })
+  const out = await analyse({ punch: false, cfg: { provider: 'gemini', apiKey: 'k', shared: true }, chat: big, stats, chatType: 'Friend', tone: 'honest', onProgress: (p) => { notes.push(p); progress.push(p) } })
   assert.ok(progress.some((p) => /thinking|words/.test(p.label || '')), 'streaming progress reported')
   assert.equal(out.report.title, 'quick')
   assert.equal(out.coverage.mode, 'sampled')
@@ -166,7 +166,7 @@ test('analyse: deep mode reads every part', async () => {
   const stats = computeStats(big)
   const calls = mockFetch((body) =>
     body.systemInstruction.parts[0].text.includes('analysing part') ? { summary: 'notes', key_moments: [] } : { title: 'final' })
-  const out = await analyse({ cfg: { provider: 'gemini', apiKey: 'k' }, chat: big, stats, chatType: 'Work', tone: 'honest', deep: true })
+  const out = await analyse({ punch: false, cfg: { provider: 'gemini', apiKey: 'k' }, chat: big, stats, chatType: 'Work', tone: 'honest', deep: true })
   assert.equal(out.coverage.mode, 'parts')
   assert.ok(out.coverage.parts >= 3)
   assert.equal(calls.length, out.coverage.parts + 1)
@@ -247,7 +247,7 @@ test('prompt adapts to chat type, tone and question; new fields normalize', asyn
   const { normalizeReport } = await import('../src/lib/verify.js')
   const calls = mockFetch(() => ({ title: 't' }))
   const stats = computeStats(chat)
-  await analyse({ cfg: { provider: 'gemini', apiKey: 'k' }, chat, stats, chatType: 'Crush', tone: 'savage', focus: 'does he like me?' })
+  await analyse({ punch: false, cfg: { provider: 'gemini', apiKey: 'k' }, chat, stats, chatType: 'Crush', tone: 'savage', focus: 'does he like me?' })
   const sys = calls[0].body.systemInstruction.parts[0].text
   assert.match(sys, /Are they into it\?/)
   assert.match(sys, /SAVAGE ROAST/)
@@ -256,7 +256,7 @@ test('prompt adapts to chat type, tone and question; new fields normalize', asyn
   assert.match(sys, /CASUAL/)
   assert.match(sys, /No report-speak/)
   calls.length = 0
-  await analyse({ cfg: { provider: 'gemini', apiKey: 'k' }, chat, stats, chatType: 'Work', tone: 'wholesome' })
+  await analyse({ punch: false, cfg: { provider: 'gemini', apiKey: 'k' }, chat, stats, chatType: 'Work', tone: 'wholesome' })
   const sys2 = calls[0].body.systemInstruction.parts[0].text
   assert.match(sys2, /Team performance review/)
   assert.match(sys2, /WHOLESOME/)
@@ -321,7 +321,7 @@ test('moments, catchphrases, then-vs-now, perspective and courtroom reach the pr
   assert.ok(then.goodNights > 20 && now.goodNights === 0)
 
   const calls = mockFetch(() => ({ title: 't' }))
-  await analyse({ cfg: { provider: 'gemini', apiKey: 'k' }, chat, stats: s, chatType: 'Friend', tone: 'honest', me: 'Anu' })
+  await analyse({ punch: false, cfg: { provider: 'gemini', apiKey: 'k' }, chat, stats: s, chatType: 'Friend', tone: 'honest', me: 'Anu' })
   const sys = calls[0].body.systemInstruction.parts[0].text
   const user = calls[0].body.contents[0].parts[0].text
   assert.match(sys, /the person reading this is "Anu"/)
@@ -359,7 +359,7 @@ test('Gemini free limits: daily-exhausted models are remembered, minute limits w
   const orig = globalThis.fetch
   globalThis.fetch = (url, init) => { if (init?.body) seen.push(url.match(/models\/([^:]+)/)[1]); return orig(url, init) }
   const cfg = { provider: 'gemini', apiKey: 'k', shared: true, model: 'gemini-3.8-flash' }
-  const r1 = await analyse({ cfg, chat, stats: computeStats(chat), chatType: 'Friend', tone: 'honest' })
+  const r1 = await analyse({ punch: false, cfg, chat, stats: computeStats(chat), chatType: 'Friend', tone: 'honest' })
   assert.equal(r1.report.title, 'ok')
   assert.equal(seen[0], 'gemini-3.8-flash')
   assert.notEqual(seen[1], 'gemini-3.8-flash')
@@ -372,19 +372,19 @@ test('Gemini free limits: daily-exhausted models are remembered, minute limits w
   seen.length = 0
   mockFetch(() => ({ title: 'ok2' }))
   globalThis.fetch = ((o) => (url, init) => { if (init?.body) seen.push(url.match(/models\/([^:]+)/)[1]); return o(url, init) })(globalThis.fetch)
-  await analyse({ cfg: { provider: 'gemini', apiKey: 'k', shared: true, model: 'gemini-3.8-flash' }, chat, stats: computeStats(chat), chatType: 'Friend', tone: 'honest' })
+  await analyse({ punch: false, cfg: { provider: 'gemini', apiKey: 'k', shared: true, model: 'gemini-3.8-flash' }, chat, stats: computeStats(chat), chatType: 'Friend', tone: 'honest' })
   assert.equal(seen.length, 1)
   assert.notEqual(seen[0], 'gemini-3.8-flash')
 
   // 2b) a NEW key (different project) is not affected by the old key's memory
   seen.length = 0
-  await analyse({ cfg: { provider: 'gemini', apiKey: 'brand-new-key', shared: true, model: 'gemini-3.8-flash' }, chat, stats: computeStats(chat), chatType: 'Friend', tone: 'honest' })
+  await analyse({ punch: false, cfg: { provider: 'gemini', apiKey: 'brand-new-key', shared: true, model: 'gemini-3.8-flash' }, chat, stats: computeStats(chat), chatType: 'Friend', tone: 'honest' })
   assert.equal(seen[0], 'gemini-3.8-flash')
 
   // 3) everything out for the day → clear message with Google's reason, no waiting
   mockFetch(() => ({ status: 429, msg: 'RequestsPerDay limit: 500' }))
   const t0 = Date.now()
-  const err = await analyse({ cfg: { provider: 'gemini', apiKey: 'k', shared: true }, chat, stats: computeStats(chat), chatType: 'Friend', tone: 'honest' }).catch((e) => e)
+  const err = await analyse({ punch: false, cfg: { provider: 'gemini', apiKey: 'k', shared: true }, chat, stats: computeStats(chat), chatType: 'Friend', tone: 'honest' }).catch((e) => e)
   assert.match(err.message, /used up today's free AI requests/)
   assert.match(err.detail, /Google said: RequestsPerDay/)
   assert.deepEqual(err.actions, ['ownKey'])
@@ -431,7 +431,7 @@ test('free-mode deep read is paced and capped', async () => {
   const realSetTimeout = globalThis.setTimeout
   globalThis.setTimeout = (fn, ms) => { fake += ms; return realSetTimeout(fn, 0) }
   try {
-    const out = await ai.analyse({ cfg, chat: big, stats: computeStats(big), chatType: 'Work', tone: 'honest', deep: true, onProgress: (p) => notes.push(p) })
+    const out = await ai.analyse({ punch: false, cfg, chat: big, stats: computeStats(big), chatType: 'Work', tone: 'honest', deep: true, onProgress: (p) => notes.push(p) })
     assert.equal(out.report.title, 'deep-free')
     assert.equal(out.coverage.mode, 'parts')
     for (let i = 1; i < times.length; i++) assert.ok(times[i] - times[i - 1] >= 12_000, 'requests spaced ≥12s')
@@ -440,4 +440,48 @@ test('free-mode deep read is paced and capped', async () => {
     Date.now = orig
     globalThis.setTimeout = realSetTimeout
   }
+})
+
+test('punch-up editor: rewrites only text, keeps quotes/scores/names, falls back safely', async () => {
+  const { mergeEdits } = await import('../src/lib/ai.js')
+  const base = {
+    title: 'A chat', vibe: 'They talk a lot.', final_verdict: 'It is fine.',
+    who_cares_more: { winner: 'Anu', scores: { Anu: 60, Rahul: 40 }, explanation: 'Anu starts more chats.', evidence: [{ quote: 'hey stranger', sender: 'Anu' }] },
+    people: [{ name: 'Anu', archetype: 'The Talker', verdict: 'Talks a lot.', one_liner: 'Talks.', evidence: [{ quote: 'hey stranger', sender: 'Anu' }] }],
+    insights: [{ emoji: '🌙', text: 'Late texts happen.' }],
+    best_moment: { quote: 'hey stranger', why: 'first' },
+  }
+  const edits = {
+    title: 'The Hey Stranger Files', vibe: 'Anu talks, Rahul nods — in text form.', final_verdict: 'x'.repeat(5000), // too long → ignored
+    who_cares_more: { explanation: 'Anu starts 6 out of 10 chats. Rahul RSVPs.' },
+    people: [{ archetype: 'The Opening Act', verdict: 'Anu is the group chat\'s alarm clock.', one_liner: '', name: 'HACKED' }],
+    insights: ['After 11pm Anu gets philosophical.', 'extra item'], // wrong length → ignored
+  }
+  const out = mergeEdits(base, edits)
+  assert.equal(out.title, 'The Hey Stranger Files')
+  assert.equal(out.final_verdict, 'It is fine.')
+  assert.equal(out.who_cares_more.explanation, 'Anu starts 6 out of 10 chats. Rahul RSVPs.')
+  assert.equal(out.people[0].archetype, 'The Opening Act')
+  assert.equal(out.people[0].one_liner, 'Talks.') // empty edit ignored
+  assert.equal(out.people[0].name, 'Anu') // names never editable
+  assert.equal(out.insights[0].text, 'Late texts happen.')
+  assert.deepEqual(out.who_cares_more.scores, base.who_cares_more.scores)
+  assert.equal(out.people[0].evidence[0].quote, 'hey stranger')
+  assert.equal(base.title, 'A chat') // original untouched
+
+  // full flow: second call is the editor, on a non-lite model, with higher temperature
+  const calls = mockFetch((body) => body.systemInstruction.parts[0].text.includes('head writer')
+    ? { title: 'Punched!', vibe: 'Way funnier vibe.' }
+    : { title: 'Plain', vibe: 'Plain vibe.', people: [] })
+  const r = await analyse({ cfg: { provider: 'gemini', apiKey: 'punch-key', shared: true }, chat, stats: computeStats(chat), chatType: 'Friend', tone: 'savage' })
+  assert.equal(r.report.title, 'Punched!')
+  assert.equal(calls.length, 2)
+  assert.ok(!/lite/.test(calls[1].url))
+  assert.equal(calls[1].body.generationConfig.temperature, 0.95)
+  assert.equal(calls[0].body.generationConfig.temperature, 0.85)
+
+  // editor failing → original report, no error
+  mockFetch((body) => body.systemInstruction.parts[0].text.includes('head writer') ? { status: 500 } : { title: 'Plain' })
+  const r2 = await analyse({ cfg: { provider: 'gemini', apiKey: 'punch-key-2', shared: true }, chat, stats: computeStats(chat), chatType: 'Friend', tone: 'savage' })
+  assert.equal(r2.report.title, 'Plain')
 })
