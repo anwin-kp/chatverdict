@@ -235,7 +235,9 @@ test('reply buckets, vibe and stat awards', async () => {
   const awards = statAwards(s)
   const by = Object.fromEntries(awards.map((a) => [a.id, a.name]))
   // awards are capped and spread across people, so check the ones present are right
-  const expected = { chatter: 'A', speed: 'B', slow: 'A', sorry: 'B', laugh: 'A' }
+  const expected = { chatter: 'A', speed: 'B', sorry: 'B', laugh: 'A' }
+  assert.ok(!by.slow, 'no redundant "slowest" award in a 2-person chat')
+  for (const a of awards) for (const b of awards) if (a !== b && a.id !== b.id) assert.ok(!(a.value === b.value && /replies in/.test(a.value)), 'no tie-looking awards')
   for (const [id, who] of Object.entries(expected)) if (by[id]) assert.equal(by[id], who, id)
   assert.ok(by.sorry && by.speed) // B's clear wins survive the cap
   assert.ok(new Set(awards.map((a) => a.name)).size === 2)

@@ -286,7 +286,7 @@ export function statAwards(stats) {
   const ps = stats.participants.filter((p) => p.messages >= Math.max(5, stats.total * 0.02))
   if (ps.length < 2) return []
   const out = []
-  const give = (id, icon, title, get, fmt, { low = false, min = 1 } = {}) => {
+  const give = (id, icon, title, get, fmt, { low = false, min = 1, minGap = 0.08 } = {}) => {
     const vals = ps.map((p) => ({ p, v: get(p) })).filter((x) => x.v != null && Number.isFinite(x.v))
     if (vals.length < 2) return
     vals.sort((a, b) => (low ? a.v - b.v : b.v - a.v))
@@ -294,14 +294,17 @@ export function statAwards(stats) {
     if (!low && a.v < min) return
     // only a clear winner: at least 8% ahead of the runner-up
     const gap = low ? (b.v - a.v) / Math.max(b.v, 1e-9) : (a.v - b.v) / Math.max(a.v, 1e-9)
-    if (gap < 0.08) return
+    if (gap < minGap) return
+    // never award a "win" that looks like a tie on screen (e.g. "1m" vs "1m")
+    if (fmt(a.v, a.p) === fmt(b.v, b.p)) return
     out.push({ id, icon, title, name: a.p.name, value: fmt(a.v, a.p), gap })
   }
   const per100 = (p, k) => (p.signals?.[k] || 0) / Math.max(1, p.messages) * 100
   give('chatter', '🗣️', 'Chatterbox', (p) => p.messages, (v) => `${v.toLocaleString()} messages`)
   give('starter', '🚀', 'Conversation starter', (p) => p.initiations, (v) => `started ${v} chats`)
-  give('speed', '⚡', 'Speed replier', (p) => p.medianReplyMs, (v) => `replies in ${formatReply(v, stats.precision)}`, { low: true })
-  give('slow', '🐢', 'Takes their time', (p) => p.medianReplyMs, (v) => `replies in ${formatReply(v, stats.precision)}`)
+  give('speed', '⚡', 'Speed replier', (p) => p.medianReplyMs, (v) => `replies in ${formatReply(v, stats.precision)}`, { low: true, minGap: 0.25 })
+  // with two people "slowest" is just the flip side of "fastest", so only award it in groups
+  if (ps.length > 2) give('slow', '🐢', 'Takes their time', (p) => p.medianReplyMs, (v) => `replies in ${formatReply(v, stats.precision)}`, { minGap: 0.25 })
   give('owl', '🦉', 'Night owl', (p) => p.lateNight, (v) => `${v} texts after midnight`, { min: 3 })
   give('double', '📨', 'Double texter', (p) => p.doubleTexts, (v) => `${v} double texts`, { min: 3 })
   give('essay', '📜', 'Essay writer', (p) => p.avgWords, (v) => `${v.toFixed(1)} words/msg`)
